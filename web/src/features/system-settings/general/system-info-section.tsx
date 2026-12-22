@@ -1,10 +1,26 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import { zodResolver } from '@hookform/resolvers/zod'
 import type { Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
-import { CopyButton } from '@/components/copy-button'
-import { JsonCodeEditor } from '@/components/json-code-editor'
 import {
   Form,
   FormControl,
@@ -20,14 +36,6 @@ import { Textarea } from '@/components/ui/textarea'
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
 import {
-  DEFAULT_MODEL_CAROUSEL_CONTENT,
-  DEFAULT_MODEL_CAROUSEL_I18N_CONTENT,
-} from '@/features/home/model-carousel-defaults'
-import {
-  DEFAULT_HERO_CONTENT,
-  DEFAULT_HERO_I18N_CONTENT,
-} from '@/features/home/hero-defaults'
-import {
   SettingsForm,
   SettingsFormGrid,
   SettingsFormGridItem,
@@ -36,18 +44,19 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { isValidTaskPublicAddress } from './task-public-address'
 
 const _systemInfoSchema = z.object({
   SystemName: z.string().min(1),
   ServerAddress: z.string().optional(),
+  TaskPublicAddress: z.string().refine(isValidTaskPublicAddress),
   Logo: z.string().url().optional().or(z.literal('')),
   Footer: z.string().optional(),
   About: z.string().optional(),
   HomePageContent: z.string().optional(),
-  HomePageHeroContent: z.string().optional(),
-  HomePageHeroI18nContent: z.string().optional(),
-  HomePageModelCarouselContent: z.string().optional(),
-  HomePageModelCarouselI18nContent: z.string().optional(),
+  general_setting: z.object({
+    docs_link: z.string(),
+  }),
   legal: z.object({
     user_agreement: z.string().optional(),
     privacy_policy: z.string().optional(),
@@ -72,21 +81,14 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
   const normalizedDefaults: SystemInfoFormValues = {
     SystemName: normalizeValue(defaultValues.SystemName),
     ServerAddress: normalizeValue(defaultValues.ServerAddress),
+    TaskPublicAddress: normalizeValue(defaultValues.TaskPublicAddress),
     Logo: normalizeValue(defaultValues.Logo),
     Footer: normalizeValue(defaultValues.Footer),
     About: normalizeValue(defaultValues.About),
     HomePageContent: normalizeValue(defaultValues.HomePageContent),
-    HomePageHeroContent:
-      normalizeValue(defaultValues.HomePageHeroContent) || DEFAULT_HERO_CONTENT,
-    HomePageHeroI18nContent:
-      normalizeValue(defaultValues.HomePageHeroI18nContent) ||
-      DEFAULT_HERO_I18N_CONTENT,
-    HomePageModelCarouselContent:
-      normalizeValue(defaultValues.HomePageModelCarouselContent) ||
-      DEFAULT_MODEL_CAROUSEL_CONTENT,
-    HomePageModelCarouselI18nContent:
-      normalizeValue(defaultValues.HomePageModelCarouselI18nContent) ||
-      DEFAULT_MODEL_CAROUSEL_I18N_CONTENT,
+    general_setting: {
+      docs_link: normalizeValue(defaultValues.general_setting?.docs_link),
+    },
     legal: {
       user_agreement: normalizeValue(defaultValues.legal?.user_agreement),
       privacy_policy: normalizeValue(defaultValues.legal?.privacy_policy),
@@ -98,14 +100,19 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
       error: () => t('System name is required'),
     }),
     ServerAddress: z.string().optional(),
+    TaskPublicAddress: z.string().refine(isValidTaskPublicAddress, {
+      error: () =>
+        t(
+          'Enter an absolute HTTP(S) URL without credentials, query parameters, or fragments'
+        ),
+    }),
     Logo: z.string().url().optional().or(z.literal('')),
     Footer: z.string().optional(),
     About: z.string().optional(),
     HomePageContent: z.string().optional(),
-    HomePageHeroContent: z.string().optional(),
-    HomePageHeroI18nContent: z.string().optional(),
-    HomePageModelCarouselContent: z.string().optional(),
-    HomePageModelCarouselI18nContent: z.string().optional(),
+    general_setting: z.object({
+      docs_link: z.string(),
+    }),
     legal: z.object({
       user_agreement: z.string().optional(),
       privacy_policy: z.string().optional(),
@@ -123,7 +130,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
       onSubmit: async (_data, changedFields) => {
         for (const [key, value] of Object.entries(changedFields)) {
           let v = normalizeValue(value)
-          if (key === 'ServerAddress') {
+          if (key === 'ServerAddress' || key === 'TaskPublicAddress') {
             v = v.replace(/\/+$/, '')
           }
           await updateOption.mutateAsync({
@@ -187,6 +194,28 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
 
               <FormField
                 control={form.control}
+                name='TaskPublicAddress'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Async Task Public Address')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder='https://media.example.com/tasks'
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Public base URL for async task media. Supports a dedicated media domain, port, or Nginx path prefix; falls back to Server Address when empty.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
                 name='Logo'
                 render={({ field }) => (
                   <FormItem>
@@ -199,6 +228,26 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                     </FormControl>
                     <FormDescription>
                       {t('URL to your logo image (optional)')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='general_setting.docs_link'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Documentation Link')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder={t('https://docs.example.com')}
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Link to your documentation site')}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -271,112 +320,6 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                         {t(
                           'Content displayed on the home page (supports Markdown)'
                         )}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </SettingsFormGridItem>
-
-              <SettingsFormGridItem span='full'>
-                <FormField
-                  control={form.control}
-                  name='HomePageHeroContent'
-                  render={({ field }) => (
-                    <FormItem>
-                      <div className='flex items-center justify-between gap-3'>
-                        <FormLabel>{t('Homepage content update')}</FormLabel>
-                        <CopyButton value={field.value || DEFAULT_HERO_CONTENT} />
-                      </div>
-                      <FormControl>
-                        <JsonCodeEditor
-                          value={field.value || DEFAULT_HERO_CONTENT}
-                          onChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        {t(
-                          'Chinese homepage hero JSON. Used when the selected language is Chinese.'
-                        )}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </SettingsFormGridItem>
-
-              <SettingsFormGridItem span='full'>
-                <FormField
-                  control={form.control}
-                  name='HomePageHeroI18nContent'
-                  render={({ field }) => (
-                    <FormItem>
-                      <div className='flex items-center justify-between gap-3'>
-                        <FormLabel>{t('Homepage content languages')}</FormLabel>
-                        <CopyButton
-                          value={field.value || DEFAULT_HERO_I18N_CONTENT}
-                        />
-                      </div>
-                      <FormControl>
-                        <JsonCodeEditor
-                          value={field.value || DEFAULT_HERO_I18N_CONTENT}
-                          onChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        {t(
-                          'Multilingual homepage hero JSON. Used when the selected language is not Chinese.'
-                        )}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </SettingsFormGridItem>
-
-              <SettingsFormGridItem span='full'>
-                <FormField
-                  control={form.control}
-                  name='HomePageModelCarouselContent'
-                  render={({ field }) => (
-                    <FormItem>
-                      <div className='flex items-center justify-between gap-3'>
-                        <FormLabel>模型轮播</FormLabel>
-                        <CopyButton value={field.value || DEFAULT_MODEL_CAROUSEL_CONTENT} />
-                      </div>
-                      <FormControl>
-                        <JsonCodeEditor
-                          value={field.value || DEFAULT_MODEL_CAROUSEL_CONTENT}
-                          onChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        中文模型轮播 JSON。选择中文时使用。
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </SettingsFormGridItem>
-
-              <SettingsFormGridItem span='full'>
-                <FormField
-                  control={form.control}
-                  name='HomePageModelCarouselI18nContent'
-                  render={({ field }) => (
-                    <FormItem>
-                      <div className='flex items-center justify-between gap-3'>
-                        <FormLabel>模型多语言</FormLabel>
-                        <CopyButton value={field.value || DEFAULT_MODEL_CAROUSEL_I18N_CONTENT} />
-                      </div>
-                      <FormControl>
-                        <JsonCodeEditor
-                          value={field.value || DEFAULT_MODEL_CAROUSEL_I18N_CONTENT}
-                          onChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        多语言模型轮播 JSON。选择非中文语言时使用。
                       </FormDescription>
                       <FormMessage />
                     </FormItem>

@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 /**
  * Home page constants
  * All hardcoded data for home page sections
@@ -127,27 +145,3 @@ export function getDefaultFeatures(t: TFunction) {
     description: t(feature.description),
   }))
 }
-
-export const PROMO_POPUP_ITEMS = [
-  {
-    icon: 'Gift' as const,
-    title: 'First Recharge Bonus',
-    description: 'Get 1 million tokens on your first recharge',
-    linkType: 'recharge' as const,
-  },
-  {
-    icon: 'CreditCard' as const,
-    title: 'Full Recharge Bonus',
-    description:
-      'Receive exclusive rewards when a single recharge reaches the target',
-    linkType: 'recharge' as const,
-  },
-  {
-    icon: 'Ticket' as const,
-    title: 'More Limited-Time Offers',
-    description:
-      'Join our Telegram channel — be the first to receive event benefits',
-    href: 'https://t.me/+i_G3YGSV3zA0MDc1',
-    external: true,
-  },
-] as const

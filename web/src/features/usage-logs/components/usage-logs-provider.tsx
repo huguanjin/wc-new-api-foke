@@ -1,11 +1,39 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, type ReactNode } from 'react'
 
-import { useIsAdmin } from '@/hooks/use-admin'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import type { ChannelAffinityInfo } from '../types'
 
 export type LogsViewScope = 'all' | 'self'
+export type LogsViewAccess = 'self' | 'admin' | 'root'
+
+export function resolveLogsViewAccess(
+  role: number,
+  viewScope: LogsViewScope
+): LogsViewAccess {
+  if (viewScope !== 'all' || role < ROLE.ADMIN) return 'self'
+  return role === ROLE.SUPER_ADMIN ? 'root' : 'admin'
+}
 
 interface UsageLogsContextValue {
   selectedUserId: number | null
@@ -74,13 +102,19 @@ export function useUsageLogsContext() {
  * mine" is treated exactly like a regular user for that view.
  */
 export function useLogsViewScope() {
-  const canManageScope = useIsAdmin()
+  const role = useAuthStore((state) => state.auth.user?.role ?? ROLE.GUEST)
   const { viewScope, setViewScope } = useUsageLogsContext()
+  const canManageScope = role >= ROLE.ADMIN
+  const viewAccess = resolveLogsViewAccess(role, viewScope)
+  const isAdminView = viewAccess !== 'self'
+  const isRootView = viewAccess === 'root'
 
   return {
     canManageScope,
     viewScope,
     setViewScope,
-    isAdminView: canManageScope && viewScope === 'all',
+    isAdminView,
+    isRootView,
+    viewAccess,
   }
 }

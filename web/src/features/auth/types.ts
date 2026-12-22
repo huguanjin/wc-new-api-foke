@@ -1,4 +1,24 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import type { AuthBundle } from '@/stores/auth-store'
+
+import type { LoginResult } from './secure-verification/types'
 
 // ============================================================================
 // API Payloads
@@ -8,6 +28,7 @@ export interface LoginPayload {
   username: string
   password: string
   turnstile?: string
+  passwordEncryptionEnabled?: boolean
 }
 
 export interface TwoFAPayload {
@@ -35,8 +56,9 @@ export interface EmailVerificationPayload {
 }
 
 export interface BindEmailPayload {
-  email: string
-  code: string
+  flow_token: string
+  new_code: string
+  old_code?: string
 }
 
 // ============================================================================
@@ -46,13 +68,7 @@ export interface BindEmailPayload {
 export interface LoginResponse {
   success: boolean
   message: string
-  data?:
-    | AuthBundle
-    | {
-        require_2fa?: boolean
-        flow_token?: string
-        expires_at?: number
-      }
+  data?: LoginResult
 }
 
 export interface Login2FAResponse {
@@ -89,6 +105,7 @@ export interface SystemStatus {
     linuxdo_oauth?: boolean
     linuxdo_client_id?: string
     telegram_oauth?: boolean
+    telegram_oauth_configured?: boolean
     telegram_bot_name?: string
     passkey_login?: boolean
     wechat_login?: boolean
@@ -114,6 +131,8 @@ export interface SystemStatus {
     privacy_policy_enabled?: boolean
     oauth_register_enabled?: boolean
     register_enabled?: boolean
+    password_login_enabled?: boolean
+    password_login_encryption_enabled?: boolean
     password_register_enabled?: boolean
     custom_oauth_providers?: CustomOAuthProviderInfo[]
     [key: string]: unknown
@@ -133,6 +152,7 @@ export interface SystemStatus {
   linuxdo_oauth?: boolean
   linuxdo_client_id?: string
   telegram_oauth?: boolean
+  telegram_oauth_configured?: boolean
   telegram_bot_name?: string
   passkey_login?: boolean
   wechat_login?: boolean
@@ -158,8 +178,15 @@ export interface SystemStatus {
   privacy_policy_enabled?: boolean
   oauth_register_enabled?: boolean
   register_enabled?: boolean
+  password_login_enabled?: boolean
+  password_login_encryption_enabled?: boolean
   password_register_enabled?: boolean
   custom_oauth_providers?: CustomOAuthProviderInfo[]
+  log_export_enabled?: boolean
+  log_max_range_days?: number
+  quota_remind_enabled?: boolean
+  /** Site default low balance reminder threshold, in quota units */
+  quota_remind_threshold?: number
   [key: string]: unknown
 }
 

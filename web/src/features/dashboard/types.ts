@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import type { TimeGranularity } from '@/lib/time'
 
 // ============================================================================
@@ -10,6 +28,8 @@ export interface QuotaDataItem {
   username?: string
   model_name?: string
   created_at: number
+  cache_read_tokens?: number
+  cache_creation_tokens?: number
   token_used?: number
   count?: number
   quota?: number
@@ -231,31 +251,6 @@ export interface ProcessedChartData {
 export interface ProcessedUserChartData {
   spec_user_rank: VChartSpec
   spec_user_trend: VChartSpec
-}
-
-export interface SiteVisitDataItem {
-  id?: number
-  created_at: number
-  is_guest?: boolean
-  visit_count?: number
-  dwell_seconds?: number
-  dwell_reports?: number
-  unique_visitors?: number
-}
-
-export interface SiteVisitSummary {
-  total_visits: number
-  unique_visitors: number
-  avg_dwell_seconds: number
-  registered_users: number
-}
-
-export interface ProcessedVisitorChartData {
-  spec_guest_visit_trend: VChartSpec
-  spec_avg_dwell_trend: VChartSpec
-  totalGuestVisits: number
-  totalUniqueGuests: number
-  avgDwellSeconds: number
 }
 
 // ============================================================================

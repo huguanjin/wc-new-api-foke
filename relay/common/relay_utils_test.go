@@ -74,32 +74,7 @@ func TestValidateMultipartDirectNormalizesImageField(t *testing.T) {
 	storedReq, err := GetTaskRequest(context)
 	require.NoError(t, err)
 	require.Equal(t, []string{"https://example.com/first.png"}, storedReq.Images)
-	require.Equal(t, constant.TaskActionGenerate, info.Action)
-}
-
-func TestWithoutRequiredPromptAllowsEmptyTopLevelPrompt(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	newContext := func(body string) (*gin.Context, *RelayInfo) {
-		request := httptest.NewRequest(http.MethodPost, "/v1/video/generations", strings.NewReader(body))
-		request.Header.Set("Content-Type", "application/json")
-		context, _ := gin.CreateTestContext(httptest.NewRecorder())
-		context.Request = request
-		return context, &RelayInfo{TaskRelayInfo: &TaskRelayInfo{}}
-	}
-
-	body := `{"model":"MiniMax-H3","resolution":"768P","duration":5}`
-
-	context, info := newContext(body)
-	taskErr := ValidateBasicTaskRequest(context, info, constant.TaskActionGenerate)
-	require.NotNil(t, taskErr)
-	require.Equal(t, "invalid_request", taskErr.Code)
-
-	context, info = newContext(body)
-	require.Nil(t, ValidateBasicTaskRequest(context, info, constant.TaskActionGenerate, WithoutRequiredPrompt()))
-
-	context, info = newContext(body)
-	require.Nil(t, ValidateMultipartDirect(context, info, WithoutRequiredPrompt()))
+	require.Equal(t, constant.TaskActionImageToVideo, info.Action)
 }
 
 // TestTaskDurationBounds guards the billing invariant that user-supplied
@@ -155,7 +130,7 @@ func TestTaskDurationBounds(t *testing.T) {
 		})
 		t.Run(tt.name+" (basic task request)", func(t *testing.T) {
 			context, info := newContext(t, tt.body)
-			taskErr := ValidateBasicTaskRequest(context, info, constant.TaskActionGenerate)
+			taskErr := ValidateBasicTaskRequest(context, info, constant.TaskActionImageToVideo)
 			if tt.wantErr {
 				require.NotNil(t, taskErr)
 				require.Equal(t, "invalid_seconds", taskErr.Code)

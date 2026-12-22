@@ -20,7 +20,6 @@ import dayjs from '@/lib/dayjs'
 
 import {
   formatCurrencyFromUSD,
-  formatLogQuotaInDisplayCurrency,
   formatQuotaWithCurrency,
   getCurrencyDisplay,
   getCurrencyFractionDigits,
@@ -38,6 +37,22 @@ export function formatNumber(
   return Intl.NumberFormat(locales, { maximumFractionDigits: 2 }).format(
     value as number
   )
+}
+
+const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB']
+
+/** A byte count in decimal units, for example 1.2 MB. */
+export function formatBytes(
+  bytes: number,
+  locales?: Intl.LocalesArgument
+): string {
+  let value = bytes
+  let unit = 0
+  while (Math.abs(value) >= 1000 && unit < BYTE_UNITS.length - 1) {
+    value /= 1000
+    unit += 1
+  }
+  return `${Intl.NumberFormat(locales, { maximumFractionDigits: 1 }).format(value)} ${BYTE_UNITS[unit]}`
 }
 
 export function formatCompactNumber(
@@ -232,13 +247,11 @@ export function formatTimeStr(date: Date): string {
 }
 
 /**
- * Format quota for usage logs with higher precision.
- *
- * The amount follows the system display currency symbol and is shown as stored
- * (no exchange-rate conversion), matching the log billing details breakdown.
+ * Format quota for usage logs with higher precision
+ * Uses 6 decimal places to show very small costs accurately
  */
 export function formatLogQuota(quota: number): string {
-  return formatLogQuotaInDisplayCurrency(quota, {
+  return formatQuotaWithCurrency(quota, {
     digitsLarge: 4,
     digitsSmall: 6,
     abbreviate: false,

@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import type { TFunction } from 'i18next'
 import { Bell, Megaphone } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -26,22 +44,10 @@ import { getAnnouncementColorClass } from '@/lib/colors'
 import { formatDateTimeObject } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
-interface PromoNoticeTemplate {
-  template: 'promo'
-  title?: string
-  highlight?: string
-  description?: string
-  align?: 'left' | 'center' | 'right'
-  verticalAlign?: 'top' | 'middle' | 'bottom'
-  highlightSize?: 'small' | 'medium' | 'large' | 'xl'
-}
-
-type NoticeRenderContent = string | PromoNoticeTemplate
-
 interface AnnouncementItem {
   id?: number | string
   type?: string
-  content?: NoticeRenderContent
+  content?: string
   extra?: string
   publishDate?: string | Date
 }
@@ -52,7 +58,7 @@ interface NotificationPopoverProps {
   unreadCount: number
   activeTab: 'notice' | 'announcements'
   onTabChange: (tab: 'notice' | 'announcements') => void
-  notice: NoticeRenderContent
+  notice: string
   announcements: AnnouncementItem[]
   loading: boolean
   className?: string
@@ -169,28 +175,6 @@ function EmptyState({
   )
 }
 
-function isPromoNoticeTemplate(value: NoticeRenderContent | undefined): value is PromoNoticeTemplate {
-  return !!value && typeof value === 'object' && value.template === 'promo'
-}
-
-function NoticePreview({ content }: { content: NoticeRenderContent }) {
-  if (isPromoNoticeTemplate(content)) {
-    return (
-      <div className='flex flex-col items-center gap-2 text-center'>
-        {content.title ? <p className='text-sm'>{content.title}</p> : null}
-        {content.highlight ? (
-          <p className='text-3xl font-extrabold text-[var(--announcement-primary,#facc15)]'>
-            {content.highlight}
-          </p>
-        ) : null}
-        {content.description ? <p className='text-sm'>{content.description}</p> : null}
-      </div>
-    )
-  }
-
-  return <RichContent breaks content={content} />
-}
-
 /**
  * Notice tab content
  */
@@ -199,7 +183,7 @@ function NoticeContent({
   loading,
   t,
 }: {
-  notice: NoticeRenderContent
+  notice: string
   loading: boolean
   t: TFunction
 }) {
@@ -221,7 +205,7 @@ function NoticeContent({
 
   return (
     <ScrollArea className='h-[min(52vh,28rem)] pr-3'>
-      <NoticePreview content={notice} />
+      <RichContent breaks content={notice} />
     </ScrollArea>
   )
 }
@@ -276,7 +260,7 @@ function AnnouncementsContent({
                   <AnnouncementDot type={item.type} />
                   <div className='flex min-w-0 flex-1 flex-col gap-2'>
                     <div className='text-sm'>
-                      <NoticePreview content={item.content || ''} />
+                      <RichContent breaks content={item.content || ''} />
                     </div>
 
                     {item.extra ? (

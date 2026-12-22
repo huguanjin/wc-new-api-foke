@@ -79,6 +79,7 @@ func isSensitiveURLQueryKey(key string) bool {
 		"refresh_token",
 		"id_token",
 		"token",
+		"turnstile",
 		"authorization",
 		"auth",
 		"client_secret",
@@ -121,14 +122,6 @@ func storeTaskRequest(c *gin.Context, info *RelayInfo, action string, requestObj
 	info.Action = action
 	c.Set("task_request", requestObj)
 }
-
-// StoreTaskRequest 允许渠道适配器在校验后补齐请求快照。
-// 部分上游（如火山方舟 seedance）用 content 数组承载文本与素材，通用解析拿不到，
-// 适配器解析出原生字段后写回快照，计费估算与请求体构造读到的才是同一份数据。
-func StoreTaskRequest(c *gin.Context, req TaskSubmitReq) {
-	c.Set("task_request", req)
-}
-
 func GetTaskRequest(c *gin.Context) (TaskSubmitReq, error) {
 	v, exists := c.Get("task_request")
 	if !exists {
@@ -146,32 +139,6 @@ func validatePrompt(prompt string) *dto.TaskError {
 		return createTaskError(fmt.Errorf("prompt is required"), "invalid_request", http.StatusBadRequest, true)
 	}
 	return nil
-}
-
-type taskRequestValidationConfig struct {
-	skipPrompt bool
-}
-
-// TaskRequestValidationOption customizes ValidateBasicTaskRequest /
-// ValidateMultipartDirect behavior.
-type TaskRequestValidationOption func(*taskRequestValidationConfig)
-
-// WithoutRequiredPrompt skips the top-level prompt presence check. Used by
-// video providers whose official payloads put text in content/metadata instead.
-func WithoutRequiredPrompt() TaskRequestValidationOption {
-	return func(cfg *taskRequestValidationConfig) {
-		cfg.skipPrompt = true
-	}
-}
-
-func applyTaskRequestValidationOptions(opts []TaskRequestValidationOption) taskRequestValidationConfig {
-	var cfg taskRequestValidationConfig
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
-		}
-	}
-	return cfg
 }
 
 // MaxTaskDurationSeconds caps user-supplied video duration. Duration is used
@@ -202,9 +169,8 @@ func validateMultipartTaskRequest(c *gin.Context, info *RelayInfo, action string
 		Model:    formData.Get("model"),
 		Mode:     formData.Get("mode"),
 		Image:    formData.Get("image"),
-		Size:       formData.Get("size"),
-		Resolution: formData.Get("resolution"),
-		Metadata:   make(map[string]interface{}),
+		Size:     formData.Get("size"),
+		Metadata: make(map[string]any),
 	}
 
 	if durationStr := formData.Get("seconds"); durationStr != "" {
@@ -231,8 +197,7 @@ func validateMultipartTaskRequest(c *gin.Context, info *RelayInfo, action string
 	return req, nil
 }
 
-func ValidateMultipartDirect(c *gin.Context, info *RelayInfo, opts ...TaskRequestValidationOption) *dto.TaskError {
-	cfg := applyTaskRequestValidationOptions(opts)
+func ValidateMultipartDirect(c *gin.Context, info *RelayInfo) *dto.TaskError {
 	var prompt string
 	var model string
 	var seconds int
@@ -266,19 +231,17 @@ func ValidateMultipartDirect(c *gin.Context, info *RelayInfo, opts ...TaskReques
 		hasInputReference = true
 	}
 
-	if !cfg.skipPrompt {
-		if taskErr := validatePrompt(prompt); taskErr != nil {
-			return taskErr
-		}
+	if taskErr := validatePrompt(prompt); taskErr != nil {
+		return taskErr
 	}
 
 	if taskErr := validateTaskDurationBounds(req); taskErr != nil {
 		return taskErr
 	}
 
-	action := constant.TaskActionTextGenerate
+	action := constant.TaskActionTextToVideo
 	if hasInputReference {
-		action = constant.TaskActionGenerate
+		action = constant.TaskActionImageToVideo
 	}
 	if strings.HasPrefix(model, "sora-2") {
 
@@ -312,16 +275,13 @@ func isKnownTaskField(field string) bool {
 		"image":           true,
 		"images":          true,
 		"size":            true,
-		"resolution":      true,
 		"duration":        true,
-		"seconds":         true,
 		"input_reference": true, // Sora 特有字段
 	}
 	return knownFields[field]
 }
 
-func ValidateBasicTaskRequest(c *gin.Context, info *RelayInfo, action string, opts ...TaskRequestValidationOption) *dto.TaskError {
-	cfg := applyTaskRequestValidationOptions(opts)
+func ValidateBasicTaskRequest(c *gin.Context, info *RelayInfo, action string) *dto.TaskError {
 	var err error
 	contentType := c.GetHeader("Content-Type")
 	var req TaskSubmitReq
@@ -336,10 +296,8 @@ func ValidateBasicTaskRequest(c *gin.Context, info *RelayInfo, action string, op
 		return createTaskError(err, "invalid_request", http.StatusBadRequest, true)
 	}
 
-	if !cfg.skipPrompt {
-		if taskErr := validatePrompt(req.Prompt); taskErr != nil {
-			return taskErr
-		}
+	if taskErr := validatePrompt(req.Prompt); taskErr != nil {
+		return taskErr
 	}
 
 	if taskErr := validateTaskDurationBounds(req); taskErr != nil {

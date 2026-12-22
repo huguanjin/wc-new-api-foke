@@ -1,7 +1,26 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import { Link } from '@tanstack/react-router'
 import { Fragment, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { HtmlContent } from '@/components/html-content'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { cn } from '@/lib/utils'
@@ -23,37 +42,6 @@ interface FooterProps {
   copyright?: string
   className?: string
 }
-
-// FAQ entries rendered inline in the footer (moved out of the landing
-// Features section so they don't occupy a standalone block).
-// Texts are i18n keys resolved via t() at render time.
-const footerFaqItems = [
-  {
-    question: 'Is WebChannel a model provider?',
-    answer:
-      'WebChannel is more like a model access gateway. It handles unified integration, routing, permissions, logs, and usage management, while the underlying models can still come from providers such as OpenAI, Claude, Gemini, DeepSeek, and Qwen.',
-  },
-  {
-    question: 'Is it compatible with the OpenAI API?',
-    answer:
-      'Yes. The goal is to let teams integrate existing applications faster through a compatible interface, while keeping multi-model switching and unified management.',
-  },
-  {
-    question: 'Is it suitable for image generation products?',
-    answer:
-      'Yes. WebChannel can bring image generation, editing, and multimodal capabilities into one unified entry point, making it easy for product teams to choose models, monitor costs, and control permissions.',
-  },
-  {
-    question: 'Can team permissions and costs be managed centrally?',
-    answer:
-      'Yes. You can build team-level management around API keys, groups, quotas, model scopes, and call logs, turning AI capabilities into operable product infrastructure.',
-  },
-  {
-    question: 'How do I troubleshoot model call issues after going live?',
-    answer:
-      'With request logs, channel status, usage data, and routing policies, teams can quickly determine whether an issue comes from business requests, the model provider, or channel configuration.',
-  },
-] as const
 
 const NEW_API_FOOTER_ATTRIBUTION_KEY = [
   'footer',
@@ -136,11 +124,7 @@ function LegalLinks(props: { leadingSeparator?: boolean }) {
 
 // inline=true returns just the inner span for composition in a parent flex
 // row. inline=false wraps in a centered/right-aligned div (default).
-function ProjectAttribution(props: {
-  currentYear: number
-  displayName: string
-  inline?: boolean
-}) {
+function ProjectAttribution(props: { currentYear: number; inline?: boolean }) {
   const { t } = useTranslation()
   const content = (
     <span className='text-muted-foreground/45'>
@@ -151,7 +135,7 @@ function ProjectAttribution(props: {
         rel='noopener noreferrer'
         className='text-foreground/70 hover:text-foreground font-medium transition-colors'
       >
-        {props.displayName}
+        {t('New API')}
       </a>
       . {t(NEW_API_FOOTER_ATTRIBUTION_KEY)}
     </span>
@@ -176,8 +160,7 @@ export function Footer(props: FooterProps) {
   } = useSystemConfig()
 
   const displayLogo = systemLogo || props.logo || '/logo.png'
-  const configuredName = systemName || props.name || 'WebChannel'
-  const displayName = configuredName === 'New API' ? 'WebChannel' : configuredName
+  const displayName = systemName || props.name || 'New API'
   const isDemoSiteMode = Boolean(demoSiteEnabled)
   const currentYear = new Date().getFullYear()
 
@@ -250,17 +233,14 @@ export function Footer(props: FooterProps) {
       >
         <div className='mx-auto w-full max-w-6xl px-6 py-5'>
           <div className='bg-muted/20 border-border/50 flex flex-col items-center justify-between gap-4 rounded-2xl border px-4 py-4 backdrop-blur-sm sm:flex-row sm:px-5'>
-            <div
+            <HtmlContent
+              variant='embedded'
+              content={footerHtml}
               className='custom-footer text-muted-foreground min-w-0 text-center text-sm sm:text-left'
-              dangerouslySetInnerHTML={{ __html: footerHtml }}
             />
             <div className='border-border/60 text-muted-foreground/45 flex w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t pt-4 text-xs sm:w-auto sm:justify-end sm:border-t-0 sm:border-l sm:pt-0 sm:pl-5'>
               <LegalLinks />
-              <ProjectAttribution
-                currentYear={currentYear}
-                displayName={displayName}
-                inline
-              />
+              <ProjectAttribution currentYear={currentYear} inline />
             </div>
           </div>
         </div>
@@ -270,9 +250,9 @@ export function Footer(props: FooterProps) {
 
   return (
     <footer
-      className={cn('relative z-10 border-t border-slate-200 bg-[#f7f7f5]', props.className)}
+      className={cn('border-border/40 relative z-10 border-t', props.className)}
     >
-      <div className='mx-auto max-w-6xl px-6 py-10 md:py-14'>
+      <div className='mx-auto max-w-6xl px-6 py-12 md:py-16'>
         <div className='flex flex-col justify-between gap-10 md:flex-row md:gap-16'>
           {/* Brand column */}
           <div className='shrink-0'>
@@ -286,44 +266,22 @@ export function Footer(props: FooterProps) {
                 {displayName}
               </span>
             </Link>
-            <p className='mt-3 max-w-[240px] text-xs leading-relaxed text-slate-500'>
-              {t('An AI model gateway for teams that unifies model access, governance, and observability.')}
+            <p className='text-muted-foreground/60 mt-3 max-w-[200px] text-xs leading-relaxed'>
+              {t('Powerful API Management Platform')}
             </p>
-          </div>
-
-          {/* FAQ column */}
-          <div className='min-w-0 flex-1 md:max-w-xl'>
-            <p className='text-muted-foreground/50 mb-3 text-xs font-medium tracking-wider uppercase'>
-              {t('FAQs')}
-            </p>
-            <div className='divide-y divide-slate-200'>
-              {footerFaqItems.map((item) => (
-                <details key={item.question} className='group py-3'>
-                  <summary className='flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-semibold text-slate-800 transition-colors hover:text-slate-950'>
-                    {t(item.question)}
-                    <span className='text-lg leading-none text-purple-600 transition-transform group-open:rotate-45'>
-                      +
-                    </span>
-                  </summary>
-                  <p className='mt-2 text-xs leading-6 text-slate-500'>
-                    {t(item.answer)}
-                  </p>
-                </details>
-              ))}
-            </div>
           </div>
 
           {/* Links columns */}
           {isDemoSiteMode && (
             <div className='grid grid-cols-3 gap-8 md:gap-16'>
-              {displayColumns.map((column, index) => (
-                <div key={index}>
+              {displayColumns.map((column) => (
+                <div key={column.title}>
                   <p className='text-muted-foreground/50 mb-3 text-xs font-medium tracking-wider uppercase'>
                     {t(column.title)}
                   </p>
                   <ul className='space-y-2.5'>
-                    {column.links.map((link, linkIndex) => (
-                      <li key={linkIndex}>
+                    {column.links.map((link) => (
+                      <li key={link.href}>
                         <FooterLinkItem link={link} />
                       </li>
                     ))}
@@ -336,18 +294,15 @@ export function Footer(props: FooterProps) {
 
         {/* Copyright + optional legal links inline on the left, project
             attribution on the right; wraps on narrow screens. */}
-        <div className='mt-10 flex flex-col items-center justify-between gap-x-3 gap-y-2 border-t border-slate-200 pt-6 sm:flex-row'>
-          <div className='flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-slate-400 sm:justify-start'>
+        <div className='border-border/30 mt-12 flex flex-col items-center justify-between gap-x-3 gap-y-2 border-t pt-6 sm:flex-row'>
+          <div className='text-muted-foreground/40 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs sm:justify-start'>
             <span>
               &copy; {currentYear} {displayName}.{' '}
               {props.copyright ?? t('footer.defaultCopyright')}
             </span>
             <LegalLinks leadingSeparator />
           </div>
-          <ProjectAttribution
-            currentYear={currentYear}
-            displayName={displayName}
-          />
+          <ProjectAttribution currentYear={currentYear} />
         </div>
       </div>
     </footer>

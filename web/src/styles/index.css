@@ -30,6 +30,21 @@ For commercial licensing, please contact support@quantumnous.com
 @import './theme.css';
 @import './theme-presets.css';
 
+@layer base {
+  :root {
+    /* Mobile browser toolbars change dvh; 50% positioning and vh still use
+       the layout viewport and can place dialog actions behind those bars. */
+    --dialog-inset-top: max(1rem, env(safe-area-inset-top, 0px));
+    --dialog-inset-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+    --dialog-available-height: calc(
+      100dvh - var(--dialog-inset-top) - var(--dialog-inset-bottom)
+    );
+    --dialog-viewport-center: calc(
+      (100dvh + var(--dialog-inset-top) - var(--dialog-inset-bottom)) / 2
+    );
+  }
+}
+
 /* Shiki dual themes: token colors follow dark theme (pre background stays `bg-background` on the block) */
 @layer components {
   .shiki span {
@@ -86,10 +101,6 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 @layer base {
-  :root {
-    --announcement-primary: #F5C518;
-  }
-
   * {
     @apply border-border outline-ring/50;
     scrollbar-width: thin;
@@ -102,7 +113,7 @@ For commercial licensing, please contact support@quantumnous.com
     @apply bg-background text-foreground has-[div[data-variant='inset']]:bg-sidebar min-h-svh w-full;
     /* Font is driven by the theme's font axis via `--font-body`
      * (defined in theme.css, swapped by `[data-theme-font='...']` blocks
-     * in theme-presets.css). Defaults to the project's humanist sans. */
+     * in theme-presets.css). Defaults to the browser's sans-serif. */
     font-family: var(--font-body);
   }
 
@@ -446,6 +457,28 @@ For commercial licensing, please contact support@quantumnous.com
   }
 }
 
+/* Smooth streaming: one-shot fade-in on newly streamed words.
+ * Duration must match FADE_DURATION_MS in response-fade.ts */
+@keyframes stream-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+[data-stream-fade] {
+  animation: stream-fade-in 250ms ease-out both;
+  animation-delay: var(--stream-fade-delay, 0ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-stream-fade] {
+    animation: none;
+  }
+}
+
 /* ── Landing page scroll-triggered animations ── */
 @keyframes landing-fade-up {
   from {
@@ -552,9 +585,9 @@ For commercial licensing, please contact support@quantumnous.com
     transition: background-color 120ms ease;
   }
 
-  /* Table row stagger-in animation */
+  /* Only fill the entrance delay; completed animations must release transform/opacity. */
   [data-slot='table'] tbody tr {
-    animation: tableRowEnter 0.2s cubic-bezier(0.33, 1, 0.68, 1) both;
+    animation: tableRowEnter 0.2s cubic-bezier(0.33, 1, 0.68, 1) backwards;
   }
   [data-slot='table'] tbody tr:nth-child(2) {
     animation-delay: 25ms;
@@ -655,113 +688,6 @@ For commercial licensing, please contact support@quantumnous.com
   }
 }
 
-/* ── 首页 Hero 矮屏自适应 ──
- * 目标：在桌面端（lg 及以上）视口高度不足时让首屏内容
- * （标题 + 右侧玻璃面板）完整落在一屏内，无需向下滚动。
- * 关键约束：右侧玻璃面板的内部布局/内容一律不改动、不隐藏——
- * 预览图、指标卡、路由列表全部保留，视觉与大屏完全一致，
- * 只通过 zoom 对整个面板做等比缩放让它整体变小。
- * （zoom 会真实参与布局，面板宽高按比例收缩，不会像
- * transform: scale 那样留下缩放前的占位空隙。）
- * 左侧文案区则通过缩小字号与间距来配合。
- * 这些规则未包裹在 cascade layer 中，因此优先级高于 Tailwind 工具类。 */
-.hero-adaptive__content {
-  --tw-translate-y: 0;
-}
-
-@media (min-width: 1024px) {
-  .hero-adaptive__content {
-    --tw-translate-y: 7rem;
-  }
-}
-
-@media (min-width: 1024px) and (max-height: 860px) {
-  .hero-adaptive {
-    padding-top: 5.5rem;
-    padding-bottom: 2rem;
-  }
-  .hero-adaptive__content {
-    --tw-translate-y: 6rem;
-  }
-  .hero-adaptive__grid {
-    min-height: calc(100svh - 7.5rem);
-    gap: 2rem;
-  }
-  .hero-adaptive__eyebrow {
-    margin-bottom: 1rem;
-    padding-block: 0.375rem;
-    font-size: 0.8125rem;
-  }
-  .hero-adaptive__title {
-    font-size: clamp(2rem, 4.2vw, 3.375rem);
-    line-height: 1.05;
-  }
-  .hero-adaptive__desc {
-    margin-top: 1rem;
-    font-size: 1rem;
-    line-height: 1.6;
-  }
-  .hero-adaptive__cta {
-    margin-top: 1.25rem;
-  }
-  .hero-adaptive__signals {
-    margin-top: 1.25rem;
-  }
-  /* 玻璃面板整体等比缩放（内容原样保留，不隐藏任何区块） */
-  .hero-adaptive__panel {
-    zoom: 0.85;
-  }
-}
-
-@media (min-width: 1024px) and (max-height: 740px) {
-  .hero-adaptive {
-    padding-top: 5rem;
-    padding-bottom: 1.5rem;
-  }
-  .hero-adaptive__content {
-    --tw-translate-y: 4.5rem;
-  }
-  .hero-adaptive__grid {
-    min-height: calc(100svh - 6.5rem);
-  }
-  .hero-adaptive__title {
-    font-size: clamp(1.75rem, 3.6vw, 2.75rem);
-  }
-  .hero-adaptive__desc {
-    margin-top: 0.75rem;
-    font-size: 0.9375rem;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-  }
-  .hero-adaptive__cta {
-    margin-top: 1rem;
-  }
-  .hero-adaptive__signals {
-    margin-top: 1rem;
-  }
-  .hero-adaptive__panel {
-    zoom: 0.72;
-  }
-}
-
-@media (min-width: 1024px) and (max-height: 620px) {
-  .hero-adaptive {
-    padding-top: 4.5rem;
-    padding-bottom: 1rem;
-  }
-  .hero-adaptive__content {
-    --tw-translate-y: 3rem;
-  }
-  .hero-adaptive__grid {
-    min-height: calc(100svh - 5.5rem);
-  }
-  .hero-adaptive__panel {
-    zoom: 0.6;
-  }
-}
-
 /* ── Auto group flowing border ── */
 @property --auto-group-flow-angle {
   syntax: '<angle>';
@@ -800,6 +726,18 @@ For commercial licensing, please contact support@quantumnous.com
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   animation: auto-group-flow-border-travel 3.2s linear infinite;
+}
+
+.auto-group-flow-border-subtle {
+  padding: 1px;
+  background: conic-gradient(
+    from var(--auto-group-flow-angle),
+    transparent 0deg 300deg,
+    color-mix(in oklch, var(--primary) 30%, transparent) 318deg,
+    var(--primary) 348deg,
+    transparent 360deg
+  );
+  animation-duration: 3s;
 }
 
 @media (prefers-reduced-motion: reduce) {

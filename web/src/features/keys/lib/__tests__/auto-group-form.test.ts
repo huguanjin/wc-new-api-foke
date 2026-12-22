@@ -1,7 +1,23 @@
-import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+/*
+Copyright (C) 2023-2026 QuantumNous
 
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import type { TFunction } from 'i18next'
+import { describe, expect, test } from 'vitest'
 
 import { apiKeySchema, type ApiKey } from '../../types'
 import {
@@ -35,6 +51,7 @@ const baseApiKey: ApiKey = {
   model_limits_enabled: false,
   model_limits: '',
   allow_ips: '',
+  allow_user_quota_query: false,
 }
 
 describe('API key Auto group form mapping', () => {
@@ -42,16 +59,34 @@ describe('API key Auto group form mapping', () => {
     const legacyApiKey: Record<string, unknown> = { ...baseApiKey }
     delete legacyApiKey.auto_groups
 
-    assert.equal(apiKeySchema.parse(legacyApiKey).auto_groups, null)
+    expect(apiKeySchema.parse(legacyApiKey).auto_groups).toBe(null)
   })
 
   test('creates an Auto token that inherits the global order', () => {
     const defaults = getApiKeyFormDefaultValues(true)
 
-    assert.equal(defaults.group, 'auto')
-    assert.equal(defaults.auto_groups_mode, 'inherit')
-    assert.deepEqual(defaults.auto_groups, [])
-    assert.deepEqual(transformFormDataToPayload(defaults).auto_groups, [])
+    expect(defaults.group).toBe('auto')
+    expect(defaults.auto_groups_mode).toBe('inherit')
+    expect(defaults.auto_groups).toEqual([])
+    expect(transformFormDataToPayload(defaults).auto_groups).toEqual([])
+  })
+
+  test('editing a success-priority key preserves its limit only for Auto routing', () => {
+    const values = transformApiKeyToFormDefaults({
+      ...baseApiKey,
+      success_priority_retries: 2,
+    })
+    expect(transformFormDataToPayload(values).success_priority_retries).toBe(2)
+    expect(
+      transformFormDataToPayload({ ...values, group: 'vip' })
+        .success_priority_retries
+    ).toBe(0)
+    expect(
+      getApiKeyFormSchema(t).safeParse({
+        ...values,
+        success_priority_retries: 4,
+      }).success
+    ).toBe(false)
   })
 
   test('maps omitted, null, and empty snapshots to inheritance on edit', () => {
@@ -70,8 +105,8 @@ describe('API key Auto group form mapping', () => {
         2
       )
 
-      assert.equal(defaults.auto_groups_mode, 'inherit')
-      assert.deepEqual(defaults.auto_groups, [])
+      expect(defaults.auto_groups_mode).toBe('inherit')
+      expect(defaults.auto_groups).toEqual([])
     }
   })
 
@@ -85,8 +120,8 @@ describe('API key Auto group form mapping', () => {
       2
     )
 
-    assert.equal(defaults.auto_groups_mode, 'custom')
-    assert.deepEqual(defaults.auto_groups, ['vip', 'default'])
+    expect(defaults.auto_groups_mode).toBe('custom')
+    expect(defaults.auto_groups).toEqual(['vip', 'default'])
   })
 
   test('keeps a fully filtered snapshot custom and rejects it until resolved', () => {
@@ -96,15 +131,14 @@ describe('API key Auto group form mapping', () => {
       2
     )
 
-    assert.equal(defaults.auto_groups_mode, 'custom')
-    assert.deepEqual(defaults.auto_groups, [])
+    expect(defaults.auto_groups_mode).toBe('custom')
+    expect(defaults.auto_groups).toEqual([])
 
     const result = getApiKeyFormSchema(t, 2).safeParse(defaults)
-    assert.equal(result.success, false)
+    expect(result.success).toBe(false)
     if (result.success) return
-    assert.deepEqual(result.error.issues[0]?.path, ['auto_groups'])
-    assert.equal(
-      result.error.issues[0]?.message,
+    expect(result.error.issues[0]?.path).toEqual(['auto_groups'])
+    expect(result.error.issues[0]?.message).toBe(
       'Select at least one Auto group or restore global Auto.'
     )
   })
@@ -116,7 +150,7 @@ describe('API key Auto group form mapping', () => {
       auto_groups: ['vip', 'default'],
     }
 
-    assert.deepEqual(transformFormDataToPayload(custom).auto_groups, [
+    expect(transformFormDataToPayload(custom).auto_groups).toEqual([
       'vip',
       'default',
     ])
@@ -124,7 +158,7 @@ describe('API key Auto group form mapping', () => {
 
   test('submits an empty array for inheritance and for non-Auto groups', () => {
     const inherited = getApiKeyFormDefaultValues(true)
-    assert.deepEqual(transformFormDataToPayload(inherited).auto_groups, [])
+    expect(transformFormDataToPayload(inherited).auto_groups).toEqual([])
 
     const nonAuto = {
       ...inherited,
@@ -132,8 +166,8 @@ describe('API key Auto group form mapping', () => {
       auto_groups_mode: 'custom' as const,
       auto_groups: ['vip'],
     }
-    assert.deepEqual(transformFormDataToPayload(nonAuto).auto_groups, [])
-    assert.equal(transformFormDataToPayload(nonAuto).cross_group_retry, false)
+    expect(transformFormDataToPayload(nonAuto).auto_groups).toEqual([])
+    expect(transformFormDataToPayload(nonAuto).cross_group_retry).toBe(false)
   })
 
   test('rejects snapshots over the configured limit', () => {
@@ -144,13 +178,10 @@ describe('API key Auto group form mapping', () => {
       auto_groups: ['default', 'vip'],
     })
 
-    assert.equal(result.success, false)
+    expect(result.success).toBe(false)
     if (result.success) return
-    assert.equal(result.error.issues[0]?.path[0], 'auto_groups')
-    assert.equal(
-      result.error.issues[0]?.message,
-      'Select at most 1 Auto groups'
-    )
+    expect(result.error.issues[0]?.path[0]).toBe('auto_groups')
+    expect(result.error.issues[0]?.message).toBe('Select at most 1 Auto groups')
   })
 
   test('rejects duplicate custom groups', () => {
@@ -161,11 +192,38 @@ describe('API key Auto group form mapping', () => {
       auto_groups: ['vip', 'vip'],
     })
 
-    assert.equal(result.success, false)
+    expect(result.success).toBe(false)
     if (result.success) return
-    assert.equal(
-      result.error.issues[0]?.message,
+    expect(result.error.issues[0]?.message).toBe(
       'Auto groups must not contain duplicates'
     )
   })
+})
+
+describe('API key user quota query form mapping', () => {
+  test('lets a new key query the user quota by default', () => {
+    for (const defaultUseAutoGroup of [true, false]) {
+      const defaults = getApiKeyFormDefaultValues(defaultUseAutoGroup)
+
+      expect(defaults.allow_user_quota_query).toBe(true)
+      expect(transformFormDataToPayload(defaults).allow_user_quota_query).toBe(
+        true
+      )
+    }
+  })
+
+  test.each([true, false])(
+    'keeps the stored value %s when an existing key is edited and saved',
+    (stored) => {
+      const defaults = transformApiKeyToFormDefaults({
+        ...baseApiKey,
+        allow_user_quota_query: stored,
+      })
+
+      expect(defaults.allow_user_quota_query).toBe(stored)
+      expect(transformFormDataToPayload(defaults).allow_user_quota_query).toBe(
+        stored
+      )
+    }
+  )
 })

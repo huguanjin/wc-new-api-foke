@@ -1,47 +1,47 @@
-import assert from 'node:assert/strict'
-import { after, afterEach, describe, test } from 'node:test'
+/*
+Copyright (C) 2023-2026 QuantumNous
 
-import { Window } from 'happy-dom'
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
 
-const domWindow = new Window()
-const domGlobals = [
-  'window',
-  'document',
-  'navigator',
-  'HTMLElement',
-  'HTMLButtonElement',
-  'HTMLInputElement',
-  'HTMLFormElement',
-  'SVGElement',
-  'Node',
-  'Element',
-  'Event',
-  'KeyboardEvent',
-  'PointerEvent',
-  'MouseEvent',
-  'FocusEvent',
-  'CustomEvent',
-  'MutationObserver',
-  'ResizeObserver',
-  'requestAnimationFrame',
-  'cancelAnimationFrame',
-  'getComputedStyle',
-] as const
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
 
-for (const key of domGlobals) {
-  Object.defineProperty(globalThis, key, {
-    configurable: true,
-    value: domWindow[key],
-  })
-}
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-const { act } = await import('react')
-const { createRoot } = await import('react-dom/client')
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+
+import type { ApiKey } from '../../types'
+
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-router')>()),
+  Link: (props: {
+    to: string
+    params: { section: string }
+    children: ReactNode
+  }) => (
+    <a href={props.to.replace('$section', props.params.section)}>
+      {props.children}
+    </a>
+  ),
+}))
+
 const { createInstance } = await import('i18next')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
 const { QueryClient, QueryClientProvider } =
   await import('@tanstack/react-query')
 const { api } = await import('@/lib/api')
+const { useAuthStore } = await import('@/stores/auth-store')
 const { ApiKeysProvider } = await import('../api-keys-provider')
 const { ApiKeysMutateDrawer } = await import('../api-keys-mutate-drawer')
 
@@ -51,26 +51,28 @@ await i18n.use(initReactI18next).init({
   resources: { en: { translation: {} } },
 })
 
-const reactTestGlobals = globalThis as typeof globalThis & {
-  IS_REACT_ACT_ENVIRONMENT?: boolean
-}
-reactTestGlobals.IS_REACT_ACT_ENVIRONMENT = true
-
 type ApiMethod = (url: string, data?: unknown) => Promise<{ data: unknown }>
 type MockableApi = {
   get: ApiMethod
   post: ApiMethod
 }
 type RenderedDrawer = {
-  host: HTMLDivElement
   queryClient: InstanceType<typeof QueryClient>
-  root: ReturnType<typeof createRoot>
 }
 
 const apiClient = api as unknown as MockableApi
 const originalGet = apiClient.get
 const originalPost = apiClient.post
 let renderedDrawer: RenderedDrawer | null = null
+
+const fixedGroups = {
+  default: { desc: 'Standard access', ratio: 1 },
+  vip: { desc: 'Priority access', ratio: 2 },
+}
+const groupsWithAuto = {
+  auto: { desc: 'Automatic routing', ratio: 'auto' },
+  ...fixedGroups,
+}
 
 function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
   apiClient.get = async (url) => {
@@ -80,16 +82,7 @@ function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
       case '/api/user/models':
         return { data: { success: true, data: [] } }
       case '/api/user/self/groups':
-        return {
-          data: {
-            success: true,
-            data: {
-              auto: { desc: 'Automatic routing', ratio: 'auto' },
-              default: { desc: 'Standard access', ratio: 1 },
-              vip: { desc: 'Priority access', ratio: 2 },
-            },
-          },
-        }
+        return { data: { success: true, data: groupsWithAuto } }
       case '/api/token/auto-groups':
         return {
           data: {
@@ -102,44 +95,19 @@ function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
     }
   }
   apiClient.post = async (url, data) => {
-    assert.equal(url, '/api/token/')
-    assert.ok(data && typeof data === 'object')
+    expect(url).toBe('/api/token/')
+    expect(data && typeof data === 'object').toBeTruthy()
     createdPayloads.push(data as Record<string, unknown>)
     return { data: { success: true, data: {} } }
   }
 }
 
-async function waitForCondition(
-  condition: () => boolean,
-  failureMessage: string
+async function renderCreateDrawer(
+  groups: Record<
+    string,
+    { desc: string; ratio: number | string }
+  > = groupsWithAuto
 ): Promise<void> {
-  if (condition()) return
-
-  await new Promise<void>((resolve, reject) => {
-    const observer = new MutationObserver(() => {
-      if (!condition()) return
-      clearTimeout(timeoutId)
-      observer.disconnect()
-      resolve()
-    })
-    const timeoutId = setTimeout(() => {
-      observer.disconnect()
-      reject(new Error(`${failureMessage}: ${document.body.textContent}`))
-    }, 1500)
-
-    observer.observe(document, {
-      attributes: true,
-      childList: true,
-      characterData: true,
-      subtree: true,
-    })
-  })
-}
-
-async function renderCreateDrawer(): Promise<void> {
-  const host = document.createElement('div')
-  document.body.append(host)
-  const root = createRoot(host)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -156,14 +124,7 @@ async function renderCreateDrawer(): Promise<void> {
   )
   queryClient.setQueryData(
     ['user-groups'],
-    {
-      success: true,
-      data: {
-        auto: { desc: 'Automatic routing', ratio: 'auto' },
-        default: { desc: 'Standard access', ratio: 1 },
-        vip: { desc: 'Priority access', ratio: 2 },
-      },
-    },
+    { success: true, data: groups },
     { updatedAt: freshAt }
   )
   queryClient.setQueryData(
@@ -174,43 +135,49 @@ async function renderCreateDrawer(): Promise<void> {
     },
     { updatedAt: freshAt }
   )
-  renderedDrawer = { host, queryClient, root }
+  renderedDrawer = { queryClient }
 
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <I18nextProvider i18n={i18n}>
-          <ApiKeysProvider>
-            <ApiKeysMutateDrawer open onOpenChange={() => undefined} />
-          </ApiKeysProvider>
-        </I18nextProvider>
-      </QueryClientProvider>
-    )
+  render(
+    <QueryClientProvider client={queryClient}>
+      <I18nextProvider i18n={i18n}>
+        <ApiKeysProvider>
+          <ApiKeysMutateDrawer open onOpenChange={() => undefined} />
+        </ApiKeysProvider>
+      </I18nextProvider>
+    </QueryClientProvider>
   )
-  await act(async () =>
-    waitForCondition(() => {
+  await waitFor(
+    () => {
       const saveButton = findButton('Save changes', false)
-      return saveButton !== null && !saveButton.disabled
-    }, 'API key drawer did not finish initializing')
+      expect(saveButton).toBeEnabled()
+    },
+    { timeout: 1500 }
   )
 }
 
 function findButton(text: string, required: true): HTMLButtonElement
 function findButton(text: string, required: false): HTMLButtonElement | null
 function findButton(text: string, required = true): HTMLButtonElement | null {
-  const button = [
-    ...document.querySelectorAll<HTMLButtonElement>('button'),
-  ].find((candidate) => candidate.textContent?.includes(text))
-  if (required) assert.ok(button, `Expected button containing "${text}"`)
+  const button = screen
+    .queryAllByRole<HTMLButtonElement>('button')
+    .find((candidate) => candidate.textContent?.includes(text))
+  if (required && !button) {
+    throw new Error(`Expected button containing "${text}"`)
+  }
   return button ?? null
 }
 
-function getControlByLabel<T extends HTMLElement>(labelText: string): T {
+function getControlByLabel(labelText: 'Name' | 'Quantity'): HTMLInputElement
+function getControlByLabel(labelText: 'Group'): HTMLButtonElement
+function getControlByLabel(labelText: 'Auto group order'): HTMLElement
+function getControlByLabel(labelText: string): HTMLElement {
   const label = [...document.querySelectorAll<HTMLLabelElement>('label')].find(
     (candidate) => candidate.textContent?.trim() === labelText
   )
-  assert.ok(label, `Expected label "${labelText}"`)
-  assert.ok(label.htmlFor)
+  if (!label) {
+    throw new Error(`Expected label "${labelText}"`)
+  }
+
   const control =
     label.control ??
     label
@@ -218,51 +185,39 @@ function getControlByLabel<T extends HTMLElement>(labelText: string): T {
       ?.querySelector<HTMLElement>(
         '[data-slot="form-control"], input, textarea, button[role="combobox"], [role="group"]'
       )
-  assert.ok(control)
-  return control as T
+  if (!control) {
+    throw new Error(`Expected control for label "${labelText}"`)
+  }
+  return control
 }
 
-async function changeInput(input: HTMLInputElement, value: string) {
-  await act(async () => {
-    const valueSetter = Object.getOwnPropertyDescriptor(
-      domWindow.HTMLInputElement.prototype,
-      'value'
-    )?.set
-    assert.ok(valueSetter)
-    valueSetter.call(input, value)
-    input.dispatchEvent(
-      new domWindow.Event('input', { bubbles: true }) as unknown as Event
-    )
-  })
+function changeInput(input: HTMLInputElement, value: string): void {
+  fireEvent.input(input, { target: { value } })
 }
 
-async function selectComboboxOption(
+function selectComboboxOption(
   trigger: HTMLButtonElement,
   optionDescription: string
-) {
-  await act(async () => trigger.click())
+): void {
+  fireEvent.click(trigger)
   const option = [
     ...document.querySelectorAll<HTMLElement>('[data-slot="command-item"]'),
   ].find((candidate) => candidate.textContent?.includes(optionDescription))
-  assert.ok(option, `Expected option containing "${optionDescription}"`)
-  await act(async () => option.click())
+  if (!option) {
+    throw new Error(`Expected option containing "${optionDescription}"`)
+  }
+  fireEvent.click(option)
 }
 
-afterEach(async () => {
+afterEach(() => {
   apiClient.get = originalGet
   apiClient.post = originalPost
-  domWindow.localStorage.clear()
+  localStorage.clear()
+  useAuthStore.getState().auth.setUser(null)
   if (renderedDrawer) {
-    await act(async () => renderedDrawer?.root.unmount())
     renderedDrawer.queryClient.clear()
-    renderedDrawer.host.remove()
     renderedDrawer = null
   }
-  document.body.replaceChildren()
-})
-
-after(() => {
-  domWindow.close()
 })
 
 describe('API keys mutate drawer Auto group integration', () => {
@@ -271,39 +226,63 @@ describe('API keys mutate drawer Auto group integration', () => {
     installApiFixtures(createdPayloads)
     await renderCreateDrawer()
 
-    const groupTrigger = getControlByLabel<HTMLButtonElement>('Group')
-    assert.equal(groupTrigger.textContent?.includes('auto'), true)
-    assert.equal(
+    expect(screen.getByRole('switch', { name: 'Smart routing' })).toBeChecked()
+    expect(
       document.body.textContent?.includes(
         'Using the complete global Auto order (2 groups)'
-      ),
-      true
-    )
-    assert.deepEqual(
+      )
+    ).toBe(true)
+    expect(
       [
         ...document.querySelectorAll('[data-slot="global-auto-order-name"]'),
-      ].map((item) => item.textContent),
-      ['vip', 'default']
-    )
-    assert.equal(findButton('Restore global Auto', true).disabled, true)
+      ].map((item) => item.textContent)
+    ).toEqual(['vip', 'default'])
+    expect(findButton('Restore global Auto', true).disabled).toBe(true)
 
-    await changeInput(getControlByLabel<HTMLInputElement>('Name'), 'batch')
-    await changeInput(getControlByLabel<HTMLInputElement>('Quantity'), '2')
-    await act(async () => findButton('Save changes', true).click())
-    await act(async () =>
-      waitForCondition(
-        () => createdPayloads.length === 2,
-        'batch API keys were not created'
-      )
-    )
+    changeInput(getControlByLabel('Name'), 'batch')
+    changeInput(getControlByLabel('Quantity'), '2')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(createdPayloads).toHaveLength(2))
 
-    assert.equal(createdPayloads.length, 2)
-    assert.equal(createdPayloads[0]?.name, 'batch')
+    expect(createdPayloads.length).toBe(2)
+    expect(createdPayloads[0]?.name).toBe('batch')
     for (const payload of createdPayloads) {
-      assert.equal(payload.group, 'auto')
-      assert.deepEqual(payload.auto_groups, [])
-      assert.equal(payload.cross_group_retry, true)
+      expect(payload.group).toBe('auto')
+      expect(payload.auto_groups).toEqual([])
+      expect(payload.cross_group_retry).toBe(true)
+      expect(payload.success_priority_retries).toBe(0)
     }
+  })
+
+  test('choosing success priority defaults to one retry and saves the selected limit', async () => {
+    const user = userEvent.setup()
+    const payloads: Array<Record<string, unknown>> = []
+    installApiFixtures(payloads)
+    await renderCreateDrawer()
+
+    expect(screen.getByRole('radio', { name: /^Group order/ })).toBeChecked()
+    const priority = screen.getByRole('radio', { name: /^Success priority/ })
+    expect(priority).not.toBeChecked()
+    expect(
+      screen.queryByRole('radiogroup', { name: 'Maximum retries' })
+    ).toBeNull()
+    await user.click(priority)
+    expect(priority).toBeChecked()
+    expect(screen.getByRole('radio', { name: '1' })).toBeChecked()
+    expect(
+      screen.queryByRole('switch', { name: 'Cross-group retry' })
+    ).toBeNull()
+    await user.click(screen.getByRole('radio', { name: '2' }))
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByRole('radio', { name: '3' })).toBeChecked()
+    changeInput(getControlByLabel('Name'), 'priority')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(payloads).toHaveLength(1))
+    expect(payloads[0]).toMatchObject({
+      group: 'auto',
+      cross_group_retry: true,
+      success_priority_retries: 3,
+    })
   })
 
   test('preserves an unsaved custom order and mode after Auto to ordinary to Auto changes', async () => {
@@ -311,43 +290,235 @@ describe('API keys mutate drawer Auto group integration', () => {
     installApiFixtures(createdPayloads)
     await renderCreateDrawer()
 
-    const autoOrderControl = getControlByLabel<HTMLElement>('Auto group order')
+    const autoOrderControl = getControlByLabel('Auto group order')
     const addGroupTrigger = autoOrderControl.querySelector<HTMLButtonElement>(
       'button[role="combobox"]'
     )
-    assert.ok(addGroupTrigger)
-    await selectComboboxOption(addGroupTrigger, 'Priority access')
+    if (!addGroupTrigger) {
+      throw new Error('Expected Auto group order combobox')
+    }
+    selectComboboxOption(addGroupTrigger, 'Priority access')
 
-    assert.ok(document.querySelector('button[aria-label="Remove vip"]'))
-    assert.equal(
-      document.body.textContent?.includes('1 / 3 groups selected'),
+    expect(
+      document.querySelector('button[aria-label="Remove vip"]')
+    ).toBeTruthy()
+    expect(document.body.textContent?.includes('1 / 3 groups selected')).toBe(
       true
     )
-    assert.equal(findButton('Restore global Auto', true).disabled, false)
+    expect(findButton('Restore global Auto', true).disabled).toBe(false)
 
-    const groupTrigger = getControlByLabel<HTMLButtonElement>('Group')
-    await selectComboboxOption(groupTrigger, 'Standard access')
-    assert.equal(
-      document.querySelector('button[aria-label="Remove vip"]'),
-      null
-    )
-    await selectComboboxOption(groupTrigger, 'Automatic routing')
+    const smartRouting = screen.getByRole('switch', { name: 'Smart routing' })
+    fireEvent.click(screen.getByRole('radio', { name: /^Success priority/ }))
+    fireEvent.click(smartRouting)
+    expect(smartRouting).not.toBeChecked()
+    expect(
+      screen.queryByRole('radiogroup', { name: 'Routing Strategy' })
+    ).toBeNull()
+    expect(document.querySelector('button[aria-label="Remove vip"]')).toBe(null)
+    const groupTrigger = getControlByLabel('Group')
+    expect(groupTrigger).toHaveTextContent('Standard access')
+    fireEvent.click(groupTrigger)
+    expect(
+      [
+        ...document.querySelectorAll<HTMLElement>('[data-slot="command-item"]'),
+      ].map((option) => option.textContent)
+    ).toEqual([
+      expect.stringContaining('Standard access'),
+      expect.stringContaining('Priority access'),
+    ])
+    fireEvent.click(smartRouting)
+    expect(
+      screen.getByRole('radio', { name: /^Success priority/ })
+    ).not.toBeChecked()
 
-    assert.ok(document.querySelector('button[aria-label="Remove vip"]'))
-    assert.equal(
-      document.body.textContent?.includes('1 / 3 groups selected'),
+    expect(
+      document.querySelector('button[aria-label="Remove vip"]')
+    ).toBeTruthy()
+    expect(document.body.textContent?.includes('1 / 3 groups selected')).toBe(
       true
     )
-    assert.equal(findButton('Restore global Auto', true).disabled, false)
+    expect(findButton('Restore global Auto', true).disabled).toBe(false)
 
-    await changeInput(getControlByLabel<HTMLInputElement>('Name'), 'custom')
-    await act(async () => findButton('Save changes', true).click())
-    await act(async () =>
-      waitForCondition(
-        () => createdPayloads.length === 1,
-        'custom-order API key was not created'
+    changeInput(getControlByLabel('Name'), 'custom')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(createdPayloads).toHaveLength(1))
+    expect(createdPayloads[0]?.auto_groups).toEqual(['vip'])
+  })
+})
+
+describe('API keys mutate drawer without the auto group', () => {
+  test('offers only fixed groups and saves the chosen one when auto is not user selectable', async () => {
+    const payloads: Array<Record<string, unknown>> = []
+    installApiFixtures(payloads)
+    await renderCreateDrawer(fixedGroups)
+
+    expect(screen.queryByRole('switch', { name: 'Smart routing' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Group Pricing' })).toBeNull()
+    selectComboboxOption(getControlByLabel('Group'), 'Priority access')
+    changeInput(getControlByLabel('Name'), 'fixed')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(payloads).toHaveLength(1))
+    expect(payloads[0]).toMatchObject({
+      group: 'vip',
+      auto_groups: [],
+      cross_group_retry: false,
+      success_priority_retries: 0,
+    })
+  })
+
+  test('points the root user to group pricing when smart routing cannot be offered', async () => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+    installApiFixtures([])
+    await renderCreateDrawer(fixedGroups)
+
+    expect(screen.queryByRole('switch', { name: 'Smart routing' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Group Pricing' })).toHaveAttribute(
+      'href',
+      '/system-settings/billing/group-pricing'
+    )
+  })
+})
+
+describe('API key expiry across editing sessions', () => {
+  test.each(['close', 'save'] as const)(
+    'keeps an uncached key non-expiring after %s of a key with an expiry',
+    async (finish) => {
+      installApiFixtures([])
+      const first: ApiKey = {
+        id: 1,
+        name: 'expiring',
+        key: '',
+        status: 1,
+        remain_quota: 0,
+        used_quota: 0,
+        unlimited_quota: true,
+        expired_time: 2000000000,
+        created_time: 1,
+        accessed_time: 0,
+        group: 'default',
+        auto_groups: [],
+        cross_group_retry: false,
+        model_limits_enabled: false,
+        model_limits: '',
+        allow_ips: '',
+        allow_user_quota_query: true,
+      }
+      const second = { ...first, id: 2, name: 'non-expiring', expired_time: -1 }
+      let resolveDetail!: (value: { data: unknown }) => void
+      const detail = new Promise<{ data: unknown }>((resolve) => {
+        resolveDetail = resolve
+      })
+      const getFixture = apiClient.get
+      const get = vi.spyOn(apiClient, 'get').mockImplementation((url) => {
+        if (url === '/api/token/1') {
+          return Promise.resolve({ data: { success: true, data: first } })
+        }
+        if (url === '/api/token/2') return detail
+        return getFixture(url)
+      })
+      const put = vi
+        .spyOn(api, 'put')
+        .mockResolvedValue({ data: { success: true } })
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      renderedDrawer = { queryClient }
+      const close = vi.fn()
+      const tree = (currentRow: ApiKey, open: boolean) => (
+        <QueryClientProvider client={queryClient}>
+          <I18nextProvider i18n={i18n}>
+            <ApiKeysProvider>
+              <ApiKeysMutateDrawer
+                open={open}
+                currentRow={currentRow}
+                onOpenChange={close}
+              />
+            </ApiKeysProvider>
+          </I18nextProvider>
+        </QueryClientProvider>
       )
-    )
-    assert.deepEqual(createdPayloads[0]?.auto_groups, ['vip'])
+      const view = render(tree(first, true))
+      await waitFor(() =>
+        expect(findButton('Save changes', true)).toBeEnabled()
+      )
+      await waitFor(() => expect(screen.getByLabelText('Time')).toBeEnabled())
+
+      if (finish === 'save') {
+        fireEvent.click(findButton('Save changes', true))
+        await waitFor(() => expect(put).toHaveBeenCalled())
+        expect(put.mock.calls[0][1]).toMatchObject({
+          id: 1,
+          expired_time: 2000000000,
+        })
+      } else {
+        fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0])
+      }
+      await waitFor(() => expect(close.mock.calls[0]?.[0]).toBe(false))
+      view.rerender(tree(first, false))
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      )
+      view.rerender(tree(second, true))
+      await waitFor(() => expect(get).toHaveBeenCalledWith('/api/token/2'))
+      expect(findButton('Save changes', true)).toBeDisabled()
+      await act(async () =>
+        resolveDetail({ data: { success: true, data: second } })
+      )
+      await waitFor(() =>
+        expect(findButton('Save changes', true)).toBeEnabled()
+      )
+      expect(
+        screen.getByRole('button', { name: 'Never expires' })
+      ).toBeVisible()
+      expect(screen.getByLabelText('Time')).toBeDisabled()
+      fireEvent.click(findButton('Save changes', true))
+      await waitFor(() =>
+        expect(put).toHaveBeenLastCalledWith(
+          '/api/token/',
+          expect.objectContaining({ id: 2, expired_time: -1 })
+        )
+      )
+    }
+  )
+
+  test.each(['Never', 'Clear'])(
+    'submits a non-expiring key when its date is cleared with %s',
+    async (action) => {
+      const payloads: Array<Record<string, unknown>> = []
+      installApiFixtures(payloads)
+      await renderCreateDrawer()
+      changeInput(getControlByLabel('Name'), 'no-expiry')
+      fireEvent.click(screen.getByRole('button', { name: '1 Month' }))
+      expect(screen.getByLabelText('Time')).toBeEnabled()
+      fireEvent.click(screen.getByRole('button', { name: action }))
+      expect(
+        screen.getByRole('button', { name: 'Never expires' })
+      ).toBeVisible()
+      expect(screen.getByLabelText('Time')).toBeDisabled()
+      fireEvent.click(findButton('Save changes', true))
+      await waitFor(() => expect(payloads).toHaveLength(1))
+      expect(payloads[0]?.expired_time).toBe(-1)
+    }
+  )
+})
+
+describe('API keys mutate drawer user quota query switch', () => {
+  test('sends false for a new key after the switch, which starts on, is turned off', async () => {
+    const createdPayloads: Array<Record<string, unknown>> = []
+    installApiFixtures(createdPayloads)
+    await renderCreateDrawer()
+
+    fireEvent.click(findButton('Advanced Settings', true))
+    const quotaQuerySwitch = await screen.findByRole('switch', {
+      name: 'Allow querying user quota',
+    })
+    expect(quotaQuerySwitch).toBeChecked()
+    fireEvent.click(quotaQuerySwitch)
+    expect(quotaQuerySwitch).not.toBeChecked()
+
+    changeInput(getControlByLabel('Name'), 'no-user-quota')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(createdPayloads).toHaveLength(1))
+    expect(createdPayloads[0]?.allow_user_quota_query).toBe(false)
   })
 })

@@ -1,9 +1,35 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import DOMPurify, { type Config } from 'dompurify'
 import { useEffect, useMemo, useRef } from 'react'
 
 import { cn } from '@/lib/utils'
 
-export type HtmlContentVariant = 'inline' | 'isolated'
+/**
+ * - `inline`: strict DOMPurify defaults, rendered with prose typography.
+ * - `isolated`: rich admin HTML (styles, media, new-tab links) rendered in a
+ *   Shadow DOM so it cannot restyle the page.
+ * - `embedded`: the same rich sanitizing as `isolated`, rendered in the page
+ *   DOM so page CSS, theme variables and in-page anchors still reach it. Use it
+ *   for site chrome such as the footer.
+ */
+export type HtmlContentVariant = 'inline' | 'isolated' | 'embedded'
 
 interface HtmlContentProps {
   content: string
@@ -41,7 +67,7 @@ const isolatedContentBaseStyles = `
 </style>
 `
 
-const isolatedSanitizeOptions = {
+const richSanitizeOptions = {
   ADD_ATTR: [
     'allowfullscreen',
     'autoplay',
@@ -69,7 +95,7 @@ const isolatedSanitizeOptions = {
   FORCE_BODY: true,
 } satisfies Config
 
-function hardenIsolatedHtml(html: string): string {
+function hardenRichHtml(html: string): string {
   if (typeof document === 'undefined') {
     return html
   }
@@ -104,13 +130,11 @@ function sanitizeHtmlContent(
   content: string,
   variant: HtmlContentVariant
 ): string {
-  if (variant === 'isolated') {
-    const html = DOMPurify.sanitize(content, isolatedSanitizeOptions)
-
-    return hardenIsolatedHtml(html)
+  if (variant === 'inline') {
+    return DOMPurify.sanitize(content)
   }
 
-  return DOMPurify.sanitize(content)
+  return hardenRichHtml(DOMPurify.sanitize(content, richSanitizeOptions))
 }
 
 function syncDarkClass(wrapper: HTMLElement): void {
@@ -174,6 +198,16 @@ export function HtmlContent(props: HtmlContentProps) {
 
   if (variant === 'isolated') {
     return <IsolatedHtmlContent className={props.className} html={html} />
+  }
+
+  if (variant === 'embedded') {
+    return (
+      <div
+        className={props.className}
+        // eslint-disable-next-line react/no-danger -- html is sanitized above
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+    )
   }
 
   return (

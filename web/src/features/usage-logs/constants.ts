@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 /**
  * Shared constants for usage logs feature
  */
@@ -83,16 +101,28 @@ export const LOG_TYPES = [
 ] as const
 
 /**
+ * Display for a request the upstream failed without returning any output,
+ * whether the channel charged it (consume log) or waived it (error log).
+ */
+export const EMPTY_FAILURE_LOG_DISPLAY = {
+  label: 'No-output failure',
+  color: 'warning',
+} as const
+
+/**
  * Log types for DataTableToolbar filters (single select mode)
  * Backend treats type=0 as "all logs" in list/stat endpoints, so the filter
  * must not expose the display-only "Unknown" label for that value.
  */
 export const LOG_TYPE_FILTERS = [
-  { label: 'All Types', value: LOG_TYPE_ALL_VALUE },
+  { label: 'All Types', value: LOG_TYPE_ALL_VALUE, deprecated: false },
   ...LOG_TYPES.filter((type) => type.value !== LOG_TYPE_ENUM.UNKNOWN).map(
     (type) => ({
       label: type.label,
       value: String(type.value),
+      deprecated:
+        type.value === LOG_TYPE_ENUM.MANAGE ||
+        type.value === LOG_TYPE_ENUM.LOGIN,
     })
   ),
 ] as const
@@ -187,6 +217,7 @@ export const TASK_STATUS = {
  */
 export const TASK_PLATFORMS = {
   SUNO: 'suno',
+  SUNOAPI: 'sunoapi',
   KLING: 'kling',
   RUNWAY: 'runway',
   LUMA: 'luma',
@@ -302,6 +333,7 @@ export const TASK_STATUS_MAPPINGS: Record<string, StatusMapping> = {
  */
 export const TASK_PLATFORM_MAPPINGS: Record<string, StatusMapping> = {
   [TASK_PLATFORMS.SUNO]: { label: 'suno', variant: 'green' },
+  [TASK_PLATFORMS.SUNOAPI]: { label: 'sunoapi', variant: 'green' },
   [TASK_PLATFORMS.KLING]: { label: 'kling', variant: 'blue' },
   [TASK_PLATFORMS.RUNWAY]: { label: 'runway', variant: 'violet' },
   [TASK_PLATFORMS.LUMA]: { label: 'luma', variant: 'orange' },

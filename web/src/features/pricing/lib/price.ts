@@ -1,4 +1,22 @@
-import { formatCurrencyFromUSD } from '@/lib/currency'
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 
 import { QUOTA_TYPE_VALUES, TOKEN_UNIT_DIVISORS } from '../constants'
 import type { PricingModel, TokenUnit, PriceType } from '../types'
@@ -42,7 +60,7 @@ export function stripTrailingZeros(formatted: string): string {
  * Returns NaN when the required ratio field is missing/null so callers can
  * skip rendering that price type.
  */
-function calculateTokenPrice(
+export function calculateTokenPrice(
   model: PricingModel,
   type: PriceType,
   ratio: number
@@ -90,7 +108,7 @@ function hasRatio(value: number | null | undefined): boolean {
  * priceRate represents how much users need to recharge (in the display currency)
  * to get 1 USD credit. usdExchangeRate is the real exchange rate.
  *
- * The returned value will be formatted by formatCurrencyFromUSD, which will
+ * The returned value will be formatted by formatBillingCurrencyFromUSD, which will
  * multiply by the display currency's exchange rate.
  *
  * Examples:
@@ -100,14 +118,14 @@ function hasRatio(value: number | null | undefined): boolean {
  *    - priceRate = 0.5 (recharge $0.5 to get $1 credit)
  *    - usdExchangeRate = 1
  *    - Return: 1 × 0.5 / 1 = 0.5
- *    - formatCurrencyFromUSD(0.5) → $0.5 ✓
+ *    - formatBillingCurrencyFromUSD(0.5) → $0.5 ✓
  *
  * 2. Display currency = CNY:
  *    - Model: 1 USD
  *    - priceRate = 4 (recharge ¥4 to get $1 credit)
  *    - usdExchangeRate = 7 (real rate: 1 USD = ¥7)
  *    - Return: 1 × 4 / 7 = 0.571
- *    - formatCurrencyFromUSD(0.571) → 0.571 × 7 = ¥4 ✓
+ *    - formatBillingCurrencyFromUSD(0.571) → 0.571 × 7 = ¥4 ✓
  *    - Normal price: ¥7, Recharge price: ¥4 (cheaper!)
  */
 function applyRechargeRate(
@@ -130,7 +148,8 @@ export function formatPrice(
   showWithRecharge = false,
   priceRate = 1,
   usdExchangeRate = 1,
-  selectedGroup?: string
+  selectedGroup?: string,
+  showCurrencySymbol = true
 ): string {
   if (model.quota_type === QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
@@ -147,7 +166,8 @@ export function formatPrice(
   )
 
   const price = priceInUSD / TOKEN_UNIT_DIVISORS[tokenUnit]
-  return formatCurrencyFromUSD(price, {
+  return formatBillingCurrencyFromUSD(price, {
+    showSymbol: showCurrencySymbol,
     digitsLarge: 4,
     digitsSmall: 6,
     abbreviate: false,
@@ -182,7 +202,7 @@ export function formatGroupPrice(
   )
 
   const price = priceInUSD / TOKEN_UNIT_DIVISORS[tokenUnit]
-  return formatCurrencyFromUSD(price, {
+  return formatBillingCurrencyFromUSD(price, {
     digitsLarge: 4,
     digitsSmall: 6,
     abbreviate: false,
@@ -214,7 +234,7 @@ export function formatFixedPrice(
     usdExchangeRate
   )
 
-  return formatCurrencyFromUSD(priceInUSD, {
+  return formatBillingCurrencyFromUSD(priceInUSD, {
     digitsLarge: 4,
     digitsSmall: 4,
     abbreviate: false,
@@ -229,7 +249,8 @@ export function formatRequestPrice(
   showWithRecharge = false,
   priceRate = 1,
   usdExchangeRate = 1,
-  selectedGroup?: string
+  selectedGroup?: string,
+  showCurrencySymbol = true
 ): string {
   if (model.quota_type !== QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
@@ -246,212 +267,10 @@ export function formatRequestPrice(
     usdExchangeRate
   )
 
-  return formatCurrencyFromUSD(priceInUSD, {
+  return formatBillingCurrencyFromUSD(priceInUSD, {
+    showSymbol: showCurrencySymbol,
     digitsLarge: 4,
     digitsSmall: 4,
     abbreviate: false,
   })
-}
-
-const RESOLUTION_SORT_ORDER = [
-  '360P',
-  '480P',
-  '512P',
-  '540P',
-  '720P',
-  '768P',
-  '1080P',
-  '2K',
-  '4K',
-] as const
-
-export type ResolutionPriceEntry = {
-  resolution: string
-  price: number
-}
-
-function resolutionSortIndex(label: string): number {
-  const index = (RESOLUTION_SORT_ORDER as readonly string[]).indexOf(label)
-  if (index === -1) return RESOLUTION_SORT_ORDER.length
-  return index
-}
-
-export function getResolutionPriceEntries(
-  model: PricingModel
-): ResolutionPriceEntry[] {
-  const prices = model.resolution_price
-  if (!prices) return []
-
-  const entries: ResolutionPriceEntry[] = []
-  for (const [resolution, price] of Object.entries(prices)) {
-    const label = resolution.trim()
-    if (!label || !Number.isFinite(price) || price < 0) continue
-    entries.push({ resolution: label, price })
-  }
-
-  return [...entries].sort((left, right) => {
-    const leftIndex = resolutionSortIndex(left.resolution)
-    const rightIndex = resolutionSortIndex(right.resolution)
-    if (leftIndex !== rightIndex) return leftIndex - rightIndex
-    return left.resolution.localeCompare(right.resolution)
-  })
-}
-
-export function isResolutionPricingModel(model: PricingModel): boolean {
-  return (
-    model.billing_mode === 'resolution' &&
-    getResolutionPriceEntries(model).length > 0
-  )
-}
-
-/**
- * 逐分辨率「有视频输入单价」覆盖（元/百万 token）。
- * 仅使用显式配置的键（归一化匹配），未配置返回 undefined，
- * 由调用方回退「全局两档单价的倍率」换算。
- */
-export function getResolutionVideoPrice(
-  model: PricingModel,
-  resolution: string
-): number | undefined {
-  const resolutions = model.video_input_resolutions
-  if (!resolutions || !resolution) return undefined
-  const want = resolution.trim().toLowerCase()
-  if (resolutions[resolution] !== undefined) return resolutions[resolution]
-  for (const [key, price] of Object.entries(resolutions)) {
-    if (key.trim().toLowerCase() === want && Number.isFinite(price)) {
-      return price
-    }
-  }
-  return undefined
-}
-
-export type VideoInputPriceEntry = {
-  key: 'no_video' | 'video'
-  labelKey: string
-  price: number
-}
-
-/**
- * 视频输入计费两档单价（按 token 计费的模型才有意义）：
- * 无视频输入 / 有视频输入（元/百万 token）。
- */
-export function getVideoInputPriceEntries(
-  model: PricingModel
-): VideoInputPriceEntry[] {
-  if (model.quota_type === QUOTA_TYPE_VALUES.REQUEST) return []
-  const prices = model.video_input_price
-  if (!prices) return []
-
-  const entries: VideoInputPriceEntry[] = []
-  const noVideo = Number(prices.no_video)
-  const video = Number(prices.video)
-  if (Number.isFinite(noVideo) && noVideo > 0) {
-    entries.push({
-      key: 'no_video',
-      labelKey: 'No video input price',
-      price: noVideo,
-    })
-  }
-  if (Number.isFinite(video) && video > 0) {
-    entries.push({
-      key: 'video',
-      labelKey: 'With video input price',
-      price: video,
-    })
-  }
-  return entries
-}
-
-export function isVideoInputPricingModel(model: PricingModel): boolean {
-  return getVideoInputPriceEntries(model).length > 0
-}
-
-// 视频输入单价按 CNY（元/百万 token）配置，定价页统一以 USD 中转展示，
-// 由 formatCurrencyFromUSD 按展示货币换回。
-export function formatVideoInputDisplayPrice(
-  model: PricingModel,
-  cnyPrice: number,
-  showWithRecharge = false,
-  priceRate = 1,
-  usdExchangeRate = 1,
-  selectedGroup?: string
-): string {
-  const rate = usdExchangeRate > 0 ? usdExchangeRate : 1
-  return formatResolutionDisplayPrice(
-    model,
-    cnyPrice / rate,
-    showWithRecharge,
-    priceRate,
-    rate,
-    selectedGroup
-  )
-}
-
-export function formatVideoInputGroupPrice(
-  cnyPrice: number,
-  group: string,
-  showWithRecharge = false,
-  priceRate = 1,
-  usdExchangeRate = 1,
-  groupRatio: Record<string, number>
-): string {
-  const rate = usdExchangeRate > 0 ? usdExchangeRate : 1
-  return formatResolutionGroupPrice(
-    cnyPrice / rate,
-    group,
-    showWithRecharge,
-    priceRate,
-    rate,
-    groupRatio
-  )
-}
-
-function formatUsdRequestAmount(
-  priceInUSD: number,
-  showWithRecharge: boolean,
-  priceRate: number,
-  usdExchangeRate: number
-): string {
-  return formatCurrencyFromUSD(
-    applyRechargeRate(priceInUSD, showWithRecharge, priceRate, usdExchangeRate),
-    {
-      digitsLarge: 4,
-      digitsSmall: 4,
-      abbreviate: false,
-    }
-  )
-}
-
-export function formatResolutionDisplayPrice(
-  model: PricingModel,
-  usdPrice: number,
-  showWithRecharge = false,
-  priceRate = 1,
-  usdExchangeRate = 1,
-  selectedGroup?: string
-): string {
-  const displayGroupRatio = getDisplayGroupRatio(model, selectedGroup)
-  return formatUsdRequestAmount(
-    usdPrice * displayGroupRatio,
-    showWithRecharge,
-    priceRate,
-    usdExchangeRate
-  )
-}
-
-export function formatResolutionGroupPrice(
-  usdPrice: number,
-  group: string,
-  showWithRecharge = false,
-  priceRate = 1,
-  usdExchangeRate = 1,
-  groupRatio: Record<string, number>
-): string {
-  const ratio = getConfiguredGroupRatio(groupRatio, group)
-  return formatUsdRequestAmount(
-    usdPrice * ratio,
-    showWithRecharge,
-    priceRate,
-    usdExchangeRate
-  )
 }
