@@ -666,7 +666,7 @@ func TestRespondTaskSubmissionErrorWithoutCause(t *testing.T) {
 	c := taskSubmissionTestContext()
 	taskErr := &dto.TaskError{Code: "get_channel_failed", Message: "no channel", StatusCode: http.StatusServiceUnavailable, LocalError: true}
 	require.NotPanics(t, func() { respondTaskSubmissionError(c, taskErr) })
-	assert.Equal(t, http.StatusServiceUnavailable, c.Writer.Status())
+	assert.Equal(t, http.StatusTooManyRequests, c.Writer.Status())
 	events := service.RequestPolicy(c).Events()
 	require.Len(t, events, 1)
 	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "request_failed", Source: "system"}, events[0].Decision)

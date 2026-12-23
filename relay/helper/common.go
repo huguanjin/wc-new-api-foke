@@ -273,7 +273,7 @@ func PublicErrorEvent(c *gin.Context, data string) string {
 		}
 	}
 	status := 0
-	for _, field := range []gjson.Result{event.Get("status"), event.Get("status_code"), detail.Get("status_code"), detail.Get("code"), event.Get("code")} {
+	for _, field := range []gjson.Result{event.Get("status"), event.Get("status_code"), event.Get("response.status_code"), detail.Get("status"), detail.Get("status_code"), detail.Get("code"), event.Get("code")} {
 		if code := field.Int(); code >= 400 && code <= 599 {
 			status = int(code)
 			break
@@ -283,6 +283,7 @@ func PublicErrorEvent(c *gin.Context, data string) string {
 	if detail.IsObject() {
 		message = detail.Get("message").Str
 	}
+	status = i18n.PublicRelayStatus(status, message)
 	public := i18n.PublicRelayMessage(c, status, message)
 	if public == message && status != http.StatusTooManyRequests {
 		// A group can also be present only in the provider's metadata.
@@ -292,11 +293,31 @@ func PublicErrorEvent(c *gin.Context, data string) string {
 	}
 	var replacement any = public
 	if detail.IsObject() {
-		replacement = gin.H{"message": public, "type": "upstream_error", "code": "upstream_error"}
+		code := "upstream_error"
+		if status == http.StatusTooManyRequests {
+			code = "rate_limit_error"
+		}
+		publicDetail := gin.H{"message": public, "type": code, "code": code}
+		for _, field := range []string{"status", "status_code"} {
+			if detail.Get(field).Int() >= 400 && detail.Get(field).Int() <= 599 {
+				publicDetail[field] = status
+			}
+		}
+		replacement = publicDetail
 	}
 	encoded, err := common.Marshal(replacement)
 	if err == nil {
 		if patched, err := sjson.SetRaw(data, path, string(encoded)); err == nil {
+			if status == http.StatusTooManyRequests {
+				for _, field := range []string{"status", "status_code", "response.status_code", "code"} {
+					if value := event.Get(field).Int(); value >= 500 && value < 600 {
+						patched, err = sjson.Set(patched, field, status)
+						if err != nil {
+							return `{"type":"error","error":{"type":"rate_limit_error","code":"rate_limit_error","message":"429"}}`
+						}
+					}
+				}
+			}
 			return patched
 		}
 	}

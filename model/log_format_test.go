@@ -250,20 +250,42 @@ func TestLogFormattingPreservesLargeIntegerLexemes(t *testing.T) {
 	})
 }
 
-func TestUserRelayErrorsHideGroupNames(t *testing.T) {
+func TestRelayErrorsHideGroupNamesForAllLogViewers(t *testing.T) {
 	require.NoError(t, i18n.Init())
+	previousLanguage := common.DefaultLanguage
+	common.DefaultLanguage = "zh-CN"
+	t.Cleanup(func() { common.DefaultLanguage = previousLanguage })
 	original := Log{Type: LogTypeError, Group: "offical-openai",
-		Content: "status_code=429, 分组 azure-美西3 下模型 gpt-6-luna 当前上游繁忙 (request id: private)",
-		Other:   `{"status_code":429,"group":"offical-openai","stream_status":{"end_error":"分组 azure-美西3 不可用"}}`}
-	user := original
-	formatUserLogs([]*Log{&user}, 0)
-	assert.Equal(t, "429，当前分组繁忙", user.Content)
-	assert.Empty(t, user.Group)
-	assert.NotContains(t, user.Other, "azure-美西3")
-	assert.NotContains(t, user.Other, "offical-openai")
-	assert.Contains(t, user.Other, `"status_code":429`)
-	admin := original
-	FormatAdminLogs([]*Log{&admin})
-	assert.Equal(t, original.Content, admin.Content)
-	assert.Equal(t, original.Group, admin.Group)
+		Content: "status_code=429, 分组 azure-美西3 下模型 gpt-6-luna 当前上游繁忙，已完成渠道重试，请稍后重试 (request id: private)",
+		Other:   `{"status_code":429,"group":"offical-openai","upstream_group":"azure-美西3","stream_status":{"end_error":"分组 azure-美西3 不可用"}}`}
+	for _, tc := range []struct {
+		role, wantGroup string
+		format          func([]*Log)
+	}{
+		{"user", "", func(logs []*Log) { formatUserLogs(logs, 0) }},
+		{"admin", original.Group, FormatAdminLogs},
+		{"root", original.Group, FormatRootLogs},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			log := original
+			logs := []*Log{
+				&log,
+				{Type: LogTypeError, Content: "status_code=503, 分组 azure-美西3 下无可用渠道"},
+				{Type: LogTypeError, Content: "status_code=400, Invalid input length"},
+				{Type: LogTypeError, Content: "status_code=502, The system is currently experiencing high demand", Other: `{"status_code":502,"error_code":"upstream_error","error_type":"upstream_error"}`},
+				{Type: LogTypeError, Content: "status_code=599"},
+			}
+			tc.format(logs)
+			assert.Equal(t, tc.wantGroup, log.Group)
+			assert.NotContains(t, log.Other, original.Group)
+			assert.Equal(t, "429，当前分组繁忙", log.Content)
+			assert.NotContains(t, log.Other, "azure-美西3")
+			assert.Contains(t, log.Other, `"status_code":429`)
+			assert.Equal(t, "429，当前分组繁忙", logs[1].Content)
+			assert.Equal(t, "status_code=400, Invalid input length", logs[2].Content)
+			assert.Equal(t, "429，当前分组繁忙", logs[3].Content)
+			assert.JSONEq(t, `{"status_code":429,"error_code":"rate_limit_error","error_type":"rate_limit_error"}`, logs[3].Other)
+			assert.Equal(t, "429，当前分组繁忙", logs[4].Content)
+		})
+	}
 }

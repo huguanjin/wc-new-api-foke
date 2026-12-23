@@ -264,7 +264,7 @@ func TestRelayKeepAliveHonorsStreamSettings(t *testing.T) {
 			c.Request.Header.Set("Content-Type", "application/json")
 			common.SetContextKey(c, constant.ContextKeyOriginalModel, "claude-sonnet-4-20250514")
 			Relay(c, types.RelayFormatClaude)
-			require.Equal(t, http.StatusInternalServerError, recorder.Code)
+			require.Equal(t, http.StatusTooManyRequests, recorder.Code)
 			require.Contains(t, recorder.Header().Get("Content-Type"), "application/json")
 			require.NotContains(t, recorder.Body.String(), ": PING")
 			var response map[string]any
@@ -333,8 +333,11 @@ func TestRelayErrorsHideGroupNames(t *testing.T) {
 		message, want string
 	}{
 		{429, "分组 azure-美西3 下模型 gpt-6-luna 当前上游繁忙", "429，当前分组繁忙"},
-		{503, "No available channel for model gpt-6-luna under group azure-美西3", "503，当前无可用渠道"},
-		{502, "azure-美西3分組暫時不可用", "502，当前分组暂不可用"},
+		{503, "No available channel for model gpt-6-luna under group azure-美西3", "429，当前分组繁忙"},
+		{502, "The system is currently experiencing high demand", "429，当前分组繁忙"},
+		{500, "Internal server error", "429，当前分组繁忙"},
+		{504, "Gateway Timeout", "429，当前分组繁忙"},
+		{599, "Unknown upstream error", "429，当前分组繁忙"},
 		{400, "Invalid input length", "Invalid input length"},
 	} {
 		for _, format := range []types.RelayFormat{types.RelayFormatClaude, types.RelayFormatOpenAIResponses} {
@@ -349,6 +352,7 @@ func TestRelayErrorsHideGroupNames(t *testing.T) {
 			assert.NotContains(t, recorder.Body.String(), "azure-美西3")
 			assert.NotContains(t, recorder.Body.String(), "offical-openai")
 			assert.Equal(t, tc.message, apiErr.Error())
+			assert.Equal(t, tc.status, apiErr.StatusCode)
 		}
 	}
 }
@@ -369,6 +373,8 @@ func TestResponsesPassthroughGroupErrors(t *testing.T) {
 	assert.Contains(t, frame, "429，当前分组繁忙")
 	assert.Contains(t, frame, "evt_1")
 	assert.NotContains(t, frame, "azure-美西3")
+	const unavailable = `{"type":"error","status":502,"event_id":"evt_2","error":{"message":"The system is currently experiencing high demand","code":502,"status_code":502}}`
+	assert.JSONEq(t, `{"type":"error","status":429,"event_id":"evt_2","error":{"message":"429，当前分组繁忙","type":"rate_limit_error","code":"rate_limit_error","status_code":429}}`, helper.PublicErrorEvent(c, unavailable))
 	const success = `{"type":"response.output_text.delta","delta":"分组 azure-美西3"}`
 	assert.Equal(t, success, helper.PublicErrorEvent(c, success))
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 
 	"gorm.io/gorm"
 )
@@ -138,17 +139,18 @@ func FormatRootLogs(logs []*Log) {
 }
 
 func (log *Log) formatForViewer(visibility logOtherVisibility) {
-	filter := common.PublicErrorText
-	if visibility == logOtherVisibilityUser {
-		if log.Type == LogTypeError {
-			log.Group = ""
-		}
-		filter = func(message string) string {
-			return i18n.PublicRelayMessage(nil, 0, common.PublicErrorText(message))
-		}
+	if visibility == logOtherVisibilityUser && log.Type == LogTypeError {
+		log.Group = ""
+	}
+	// Admins can inspect local routing, but upstream group names must stay
+	// out of error messages in every log view, including historical exports.
+	filter := func(message string) string {
+		status := i18n.PublicRelayStatus(0, message)
+		return i18n.PublicRelayMessage(nil, status, common.PublicErrorText(message))
 	}
 	if log.Type == LogTypeError || log.Type == LogTypeRefund {
-		log.Content = filter(log.Content)
+		status := i18n.PublicRelayStatus(int(gjson.Get(log.Other, "status_code").Int()), log.Content)
+		log.Content = i18n.PublicRelayMessage(nil, status, common.PublicErrorText(log.Content))
 	}
 	log.Other = common.FilterErrorFieldsJSON(formatLogOtherJSON(log.Other, visibility, log.Type), filter)
 }

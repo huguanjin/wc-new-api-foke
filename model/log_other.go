@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 )
 
 const (
@@ -245,9 +246,6 @@ func formatLogOtherJSON(value string, visibility logOtherVisibility, logType int
 	changed := false
 	if visibility == logOtherVisibilityUser {
 		privateKeys := []string{logOtherAdminInfoKey, logOtherRootInfoKey, logOtherAuditInfoKey}
-		if logType == LogTypeError {
-			privateKeys = append(privateKeys, "group", "group_name", "upstream_group")
-		}
 		for _, key := range privateKeys {
 			if _, exists := values[key]; exists {
 				delete(values, key)
@@ -270,6 +268,23 @@ func formatLogOtherJSON(value string, visibility logOtherVisibility, logType int
 		}
 	}
 
+	if logType == LogTypeError {
+		var status int
+		if rawStatus, exists := values["status_code"]; exists && common.Unmarshal(rawStatus, &status) == nil {
+			if i18n.PublicRelayStatus(status, "") != status {
+				values["status_code"] = json.RawMessage("429")
+				values["error_type"] = json.RawMessage(`"rate_limit_error"`)
+				values["error_code"] = json.RawMessage(`"rate_limit_error"`)
+				changed = true
+			}
+		}
+		for _, key := range []string{"group", "group_name", "upstream_group"} {
+			if _, exists := values[key]; exists {
+				delete(values, key)
+				changed = true
+			}
+		}
+	}
 	if !changed {
 		return value
 	}

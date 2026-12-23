@@ -228,7 +228,7 @@ func TestSuccessPriorityRelay(t *testing.T) {
 						req.Header.Set("Accept-Language", "zh-CN")
 						rec := httptest.NewRecorder()
 						engine.ServeHTTP(rec, req)
-						require.Equal(t, tc.status, rec.Code, rec.Body.String())
+						require.Equal(t, i18n.PublicRelayStatus(tc.status, ""), rec.Code, rec.Body.String())
 						assert.Equal(t, tc.attempts, attempts)
 						var charges []model.Log
 						require.NoError(t, db.Where("token_id = ? AND type = ?", token.Id, model.LogTypeConsume).Find(&charges).Error)
@@ -238,11 +238,7 @@ func TestSuccessPriorityRelay(t *testing.T) {
 							assert.Equal(t, 6, charges[0].Quota)
 						} else {
 							assert.Empty(t, charges)
-							if tc.status == http.StatusTooManyRequests {
-								assert.JSONEq(t, `{"error":{"message":"429，当前分组繁忙","type":"rate_limit_error","code":"rate_limit_error","param":""}}`, rec.Body.String())
-							} else {
-								assert.Contains(t, rec.Body.String(), "capacity exhausted")
-							}
+							assert.JSONEq(t, `{"error":{"message":"429，当前分组繁忙","type":"rate_limit_error","code":"rate_limit_error","param":""}}`, rec.Body.String())
 						}
 					})
 				}

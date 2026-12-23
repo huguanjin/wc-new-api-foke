@@ -118,12 +118,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			case types.RelayFormatOpenAIRealtime:
 				helper.WssError(c, ws, publicErr.ToOpenAIError(upstreamURLs...))
 			case types.RelayFormatClaude:
-				c.JSON(newAPIError.StatusCode, gin.H{
+				c.JSON(publicErr.StatusCode, gin.H{
 					"type":  "error",
 					"error": publicErr.ToClaudeError(upstreamURLs...),
 				})
 			default:
-				c.JSON(newAPIError.StatusCode, gin.H{
+				c.JSON(publicErr.StatusCode, gin.H{
 					"error": publicErr.ToOpenAIError(upstreamURLs...),
 				})
 			}
@@ -966,13 +966,18 @@ func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
 
 // respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）
 func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
-	c.JSON(taskErr.StatusCode, publicTaskError(c, taskErr))
+	public := publicTaskError(c, taskErr)
+	c.JSON(public.StatusCode, public)
 }
 
 func publicTaskError(c *gin.Context, taskErr *taskdto.TaskError) *taskdto.TaskError {
 	public := *taskErr
 	message := common.PublicErrorText(taskErr.Message)
-	public.Message = i18n.PublicRelayMessage(c, taskErr.StatusCode, message)
+	public.StatusCode = i18n.PublicRelayStatus(taskErr.StatusCode, taskErr.Message)
+	public.Message = i18n.PublicRelayMessage(c, public.StatusCode, message)
+	if public.StatusCode != taskErr.StatusCode {
+		public.Code = "rate_limit_exceeded"
+	}
 	if public.Message != message {
 		public.Data = nil
 	}
