@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { dataScheme as vchartDefaultDataScheme } from '@visactor/vchart/esm/theme/color-scheme/builtin/default'
 
 import { MAX_CHART_TREND_POINTS } from '@/features/dashboard/constants'
@@ -23,6 +5,8 @@ import type {
   QuotaDataItem,
   ProcessedChartData,
   ProcessedUserChartData,
+  ProcessedVisitorChartData,
+  SiteVisitDataItem,
 } from '@/features/dashboard/types'
 import { getCurrencyDisplay } from '@/lib/currency'
 import { formatChartTime, type TimeGranularity } from '@/lib/time'
@@ -43,9 +27,9 @@ export function getDashboardChartColors(domainLength: number): string[] {
   const scheme =
     vchartDefaultDataScheme.find(
       (item) => !item.maxDomainLength || domainLength <= item.maxDomainLength
-    ) ?? vchartDefaultDataScheme.at(-1)
+    ) ?? vchartDefaultDataScheme[vchartDefaultDataScheme.length - 1]
 
-  return (scheme?.scheme ?? []).filter(
+  return scheme.scheme.filter(
     (color): color is string => typeof color === 'string'
   )
 }
@@ -58,7 +42,7 @@ function renderQuotaCompat(rawQuota: number, digits = 4): string {
   const symbol = 'symbol' in meta ? meta.symbol : '$'
   const value = usd * rate
   const fixed = value.toFixed(digits)
-  if (Number.parseFloat(fixed) === 0 && rawQuota > 0 && value > 0) {
+  if (parseFloat(fixed) === 0 && rawQuota > 0 && value > 0) {
     return symbol + Math.pow(10, -digits).toFixed(digits)
   }
   return symbol + fixed
@@ -224,26 +208,20 @@ export function processChartData(
     string,
     { quota: number; count: number; tokens: number }
   >()
-  const timeTimestamps = new Map<string, number>()
 
   data.forEach((item) => {
     const timestamp = Number(item.created_at)
     const timeKey = formatChartTime(timestamp, timeGranularity)
-    timeTimestamps.set(
-      timeKey,
-      Math.min(timeTimestamps.get(timeKey) ?? timestamp, timestamp)
-    )
     const model = item.model_name || 'Unknown'
     const quota = Number(item.quota) || 0
     const count = Number(item.count) || 0
     const tokens = Number(item.token_used) || 0
 
     // Aggregate by time and model
-    let modelMap = timeModelMap.get(timeKey)
-    if (!modelMap) {
-      modelMap = new Map()
-      timeModelMap.set(timeKey, modelMap)
+    if (!timeModelMap.has(timeKey)) {
+      timeModelMap.set(timeKey, new Map())
     }
+    const modelMap = timeModelMap.get(timeKey)!
     const existing = modelMap.get(model) || { quota: 0, count: 0, tokens: 0 }
     modelMap.set(model, {
       quota: existing.quota + quota,
@@ -264,12 +242,10 @@ export function processChartData(
     })
   })
 
-  const allModels = [...modelTotalsMap.keys()]
-  const sortedTimes = [...timeTimestamps]
-    .sort((a, b) => a[1] - b[1])
-    .map(([time]) => time)
+  const allModels = Array.from(modelTotalsMap.keys())
+  const sortedTimes = Array.from(timeModelMap.keys()).sort()
   const sortedModels = [...allModels].sort()
-  const modelColorDomain = [...new Set([...sortedModels, otherLabel])]
+  const modelColorDomain = Array.from(new Set([...sortedModels, otherLabel]))
   const modelColorRange = getDashboardChartColors(modelColorDomain.length)
   const otherColor = modelColorRange[modelColorDomain.indexOf(otherLabel)]
   const otherTooltipColor =
@@ -287,12 +263,12 @@ export function processChartData(
     const lastTime = Math.max(
       ...data.map((item) => Number(item.created_at) || 0)
     )
-    let intervalSec = 3600
-    if (timeGranularity === 'week') {
-      intervalSec = 604800
-    } else if (timeGranularity === 'day') {
-      intervalSec = 86400
-    }
+    const intervalSec =
+      timeGranularity === 'week'
+        ? 604800
+        : timeGranularity === 'day'
+          ? 86400
+          : 3600
     const padded = Array.from({ length: MAX_TREND_POINTS }, (_, i) =>
       formatChartTime(
         lastTime - (MAX_TREND_POINTS - 1 - i) * intervalSec,
@@ -303,17 +279,17 @@ export function processChartData(
   }
   const chartTimes = fillTimePoints(sortedTimes)
 
-  const totalTimes = [...modelTotalsMap.values()].reduce(
+  const totalTimes = Array.from(modelTotalsMap.values()).reduce(
     (sum, x) => sum + (Number(x.count) || 0),
     0
   )
-  const totalQuotaRaw = [...modelTotalsMap.values()].reduce(
+  const totalQuotaRaw = Array.from(modelTotalsMap.values()).reduce(
     (sum, x) => sum + (Number(x.quota) || 0),
     0
   )
 
   // Pie chart (model call count proportion)
-  const pieValues = [...modelTotalsMap.entries()]
+  const pieValues = Array.from(modelTotalsMap.entries())
     .map(([model, stats]) => ({
       type: model,
       value: Number(stats.count) || 0,
@@ -350,10 +326,11 @@ export function processChartData(
     timeData = timeData.map((item) => ({ ...item, TimeSum: timeSum }))
     lineValues.push(...timeData)
   })
+  lineValues.sort((a, b) => a.Time.localeCompare(b.Time))
 
   // Area chart: top models by quota + "Other" bucket (too many series = unreadable)
   const MAX_AREA_MODELS = 15
-  const rankedQuotaModels = [...modelTotalsMap.entries()]
+  const rankedQuotaModels = Array.from(modelTotalsMap.entries())
     .map(([model, stats]) => ({
       Model: model,
       Quota: Number(stats.quota) || 0,
@@ -391,10 +368,11 @@ export function processChartData(
       })
     }
   })
+  areaValues.sort((a, b) => a.Time.localeCompare(b.Time))
 
   // Line chart: model call trend (top models + "Other" bucket)
   const MAX_TREND_MODELS = 20
-  const rankedTrendModels = [...modelTotalsMap.entries()]
+  const rankedTrendModels = Array.from(modelTotalsMap.entries())
     .map(([model, stats]) => ({
       Model: model,
       Count: Number(stats.count) || 0,
@@ -434,10 +412,11 @@ export function processChartData(
     }
     modelLineValues.push(...timeData)
   })
+  modelLineValues.sort((a, b) => a.Time.localeCompare(b.Time))
 
   // Rank bar: model call count ranking (top 20 + "Other" bucket)
   const MAX_RANK_MODELS = 20
-  const allRankValues = [...modelTotalsMap.entries()]
+  const allRankValues = Array.from(modelTotalsMap.entries())
     .map(([model, stats]) => ({
       Model: model,
       Count: Number(stats.count) || 0,
@@ -762,7 +741,9 @@ export function processUserChartData(
     userQuotaTotal.set(username, prev + (Number(item.quota) || 0))
   })
 
-  const sorted = [...userQuotaTotal.entries()].sort((a, b) => b[1] - a[1])
+  const sorted = Array.from(userQuotaTotal.entries()).sort(
+    (a, b) => b[1] - a[1]
+  )
   const topUsers = sorted.slice(0, limit).map(([u]) => u)
   const topUserSet = new Set(topUsers)
   const totalQuota = sorted.slice(0, limit).reduce((s, [, q]) => s + q, 0)
@@ -782,25 +763,20 @@ export function processUserChartData(
   )
 
   const timeUserMap = new Map<string, Map<string, number>>()
-  const timeTimestamps = new Map<string, number>()
+  const allTimePoints = new Set<string>()
 
   data.forEach((item) => {
     const ts = Number(item.created_at)
     const timeKey = formatChartTime(ts, timeGranularity)
-    timeTimestamps.set(timeKey, Math.min(timeTimestamps.get(timeKey) ?? ts, ts))
+    allTimePoints.add(timeKey)
     const user = item.username || 'unknown'
     if (!topUserSet.has(user)) return
-    let map = timeUserMap.get(timeKey)
-    if (!map) {
-      map = new Map()
-      timeUserMap.set(timeKey, map)
-    }
+    if (!timeUserMap.has(timeKey)) timeUserMap.set(timeKey, new Map())
+    const map = timeUserMap.get(timeKey)!
     map.set(user, (map.get(user) || 0) + (Number(item.quota) || 0))
   })
 
-  const sortedTimePoints = [...timeTimestamps]
-    .sort((a, b) => a[1] - b[1])
-    .map(([time]) => time)
+  const sortedTimePoints = Array.from(allTimePoints).sort()
   const trendValues: Array<{
     Time: string
     User: string
@@ -955,6 +931,237 @@ export function processUserChartData(
       },
       point: { visible: false },
       color: { specified: userColorMap },
+      background: { fill: 'transparent' },
+      animation: true,
+    },
+  }
+}
+
+function bucketSiteVisitTimestamp(
+  timestamp: number,
+  granularity: TimeGranularity
+): number {
+  const date = new Date(timestamp * 1000)
+  if (granularity === 'hour') {
+    date.setMinutes(0, 0, 0)
+    return Math.floor(date.getTime() / 1000)
+  }
+  if (granularity === 'week') {
+    const day = date.getDay()
+    const diff = day === 0 ? -6 : 1 - day
+    date.setDate(date.getDate() + diff)
+    date.setHours(0, 0, 0, 0)
+    return Math.floor(date.getTime() / 1000)
+  }
+  date.setHours(0, 0, 0, 0)
+  return Math.floor(date.getTime() / 1000)
+}
+
+function formatDwellDuration(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds)}s`
+  const minutes = Math.floor(seconds / 60)
+  const remainSeconds = Math.round(seconds % 60)
+  if (minutes < 60) {
+    return remainSeconds > 0 ? `${minutes}m ${remainSeconds}s` : `${minutes}m`
+  }
+  const hours = Math.floor(minutes / 60)
+  const remainMinutes = minutes % 60
+  return remainMinutes > 0 ? `${hours}h ${remainMinutes}m` : `${hours}h`
+}
+
+export function processVisitorChartData(
+  data: SiteVisitDataItem[],
+  timeGranularity: TimeGranularity = 'day',
+  t?: TFunction
+): ProcessedVisitorChartData {
+  const tt: TFunction = t ?? ((x) => x)
+  const guestData = (data ?? []).filter((item) => item.is_guest !== false)
+
+  const emptyResult: ProcessedVisitorChartData = {
+    spec_guest_visit_trend: {
+      type: 'area',
+      data: [{ id: 'guestVisitTrend', values: [] }],
+      xField: 'Time',
+      yField: 'Visits',
+      title: {
+        visible: true,
+        text: tt('Guest Visit Trend'),
+        subtext: tt('No visitor data available'),
+      },
+      point: { visible: false },
+      background: { fill: 'transparent' },
+    },
+    spec_avg_dwell_trend: {
+      type: 'line',
+      data: [{ id: 'avgDwellTrend', values: [] }],
+      xField: 'Time',
+      yField: 'AvgDwellSeconds',
+      title: {
+        visible: true,
+        text: tt('Average Dwell Time Trend'),
+        subtext: tt('No visitor data available'),
+      },
+      point: { visible: false },
+      background: { fill: 'transparent' },
+    },
+    totalGuestVisits: 0,
+    totalUniqueGuests: 0,
+    avgDwellSeconds: 0,
+  }
+
+  if (guestData.length === 0) return emptyResult
+
+  const bucketMap = new Map<
+    number,
+    {
+      visitCount: number
+      uniqueVisitors: number
+      dwellSeconds: number
+      dwellReports: number
+    }
+  >()
+
+  let totalGuestVisits = 0
+  let totalDwellSeconds = 0
+  let totalDwellReports = 0
+
+  guestData.forEach((item) => {
+    const bucketAt = bucketSiteVisitTimestamp(item.created_at, timeGranularity)
+    const visitCount = Number(item.visit_count) || 0
+    const uniqueVisitors = Number(item.unique_visitors) || 0
+    const dwellSeconds = Number(item.dwell_seconds) || 0
+    const dwellReports = Number(item.dwell_reports) || 0
+
+    totalGuestVisits += visitCount
+    totalDwellSeconds += dwellSeconds
+    totalDwellReports += dwellReports
+
+    const current = bucketMap.get(bucketAt) ?? {
+      visitCount: 0,
+      uniqueVisitors: 0,
+      dwellSeconds: 0,
+      dwellReports: 0,
+    }
+    current.visitCount += visitCount
+    current.uniqueVisitors += uniqueVisitors
+    current.dwellSeconds += dwellSeconds
+    current.dwellReports += dwellReports
+    bucketMap.set(bucketAt, current)
+  })
+
+  const visitTrendValues = Array.from(bucketMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([bucketAt, bucket]) => ({
+      Time: formatChartTime(bucketAt, timeGranularity),
+      Visits: bucket.visitCount,
+      UniqueVisitors: bucket.uniqueVisitors,
+    }))
+
+  const dwellTrendValues = Array.from(bucketMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([bucketAt, bucket]) => ({
+      Time: formatChartTime(bucketAt, timeGranularity),
+      AvgDwellSeconds:
+        bucket.dwellReports > 0
+          ? Number((bucket.dwellSeconds / bucket.dwellReports).toFixed(1))
+          : 0,
+      AvgDwellLabel:
+        bucket.dwellReports > 0
+          ? formatDwellDuration(bucket.dwellSeconds / bucket.dwellReports)
+          : '0s',
+    }))
+
+  const totalUniqueGuests = Array.from(bucketMap.values()).reduce(
+    (sum, bucket) => sum + bucket.uniqueVisitors,
+    0
+  )
+  const avgDwellSeconds =
+    totalDwellReports > 0 ? totalDwellSeconds / totalDwellReports : 0
+
+  return {
+    totalGuestVisits,
+    totalUniqueGuests,
+    avgDwellSeconds,
+    spec_guest_visit_trend: {
+      type: 'area',
+      data: [{ id: 'guestVisitTrend', values: visitTrendValues }],
+      xField: 'Time',
+      yField: 'Visits',
+      title: {
+        visible: true,
+        text: tt('Guest Visit Trend'),
+      },
+      axes: [
+        {
+          orient: 'left',
+          title: { visible: true, text: tt('Guest Visits') },
+        },
+      ],
+      tooltip: {
+        mark: {
+          content: [
+            {
+              key: tt('Guest Visits'),
+              value: (datum: Record<string, unknown>) =>
+                Number(datum?.Visits) || 0,
+            },
+            {
+              key: tt('Unique Guest Visitors'),
+              value: (datum: Record<string, unknown>) =>
+                Number(datum?.UniqueVisitors) || 0,
+            },
+          ],
+        },
+      },
+      area: {
+        style: {
+          fillOpacity: 0.2,
+          curveType: 'monotone',
+        },
+      },
+      line: {
+        style: {
+          lineWidth: 2,
+          curveType: 'monotone',
+        },
+      },
+      point: { visible: false },
+      background: { fill: 'transparent' },
+      animation: true,
+    },
+    spec_avg_dwell_trend: {
+      type: 'line',
+      data: [{ id: 'avgDwellTrend', values: dwellTrendValues }],
+      xField: 'Time',
+      yField: 'AvgDwellSeconds',
+      title: {
+        visible: true,
+        text: tt('Average Dwell Time Trend'),
+      },
+      axes: [
+        {
+          orient: 'left',
+          title: { visible: true, text: tt('Avg. Dwell Time') },
+        },
+      ],
+      tooltip: {
+        mark: {
+          content: [
+            {
+              key: tt('Avg. Dwell Time'),
+              value: (datum: Record<string, unknown>) =>
+                String(datum?.AvgDwellLabel ?? '0s'),
+            },
+          ],
+        },
+      },
+      line: {
+        style: {
+          lineWidth: 2,
+          curveType: 'monotone',
+        },
+      },
+      point: { visible: false },
       background: { fill: 'transparent' },
       animation: true,
     },

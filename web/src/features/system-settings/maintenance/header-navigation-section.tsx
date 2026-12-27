@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useEffect, useMemo } from 'react'
 import { useForm } from 'react-hook-form'
@@ -34,9 +16,10 @@ import { Switch } from '@/components/ui/switch'
 
 import {
   SettingsControlChildren,
-  SettingsForm,
-  SettingsSwitchContent,
   SettingsControlGroup,
+  SettingsForm,
+  SettingsFormGrid,
+  SettingsSwitchContent,
   SettingsSwitchItem,
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
@@ -51,10 +34,16 @@ import {
 const headerNavSchema = z.object({
   home: z.boolean(),
   console: z.boolean(),
+  businessEnabled: z.boolean(),
+  businessRequireAuth: z.boolean(),
   pricingEnabled: z.boolean(),
   pricingRequireAuth: z.boolean(),
   rankingsEnabled: z.boolean(),
   rankingsRequireAuth: z.boolean(),
+  photoEnabled: z.boolean(),
+  photoRequireAuth: z.boolean(),
+  videoEnabled: z.boolean(),
+  videoRequireAuth: z.boolean(),
   docs: z.boolean(),
   about: z.boolean(),
 })
@@ -66,6 +55,9 @@ type HeaderNavigationSectionProps = {
   initialSerialized: string
 }
 
+const formLabelClassName = 'break-words'
+const formDescriptionClassName = 'leading-relaxed break-words'
+
 const toFormValues = (config: HeaderNavModulesConfig): HeaderNavFormValues => ({
   home:
     config.home === undefined ? HEADER_NAV_DEFAULT.home : Boolean(config.home),
@@ -73,6 +65,14 @@ const toFormValues = (config: HeaderNavModulesConfig): HeaderNavFormValues => ({
     config.console === undefined
       ? HEADER_NAV_DEFAULT.console
       : Boolean(config.console),
+  businessEnabled:
+    config.business?.enabled === undefined
+      ? HEADER_NAV_DEFAULT.business.enabled
+      : Boolean(config.business.enabled),
+  businessRequireAuth:
+    config.business?.requireAuth === undefined
+      ? HEADER_NAV_DEFAULT.business.requireAuth
+      : Boolean(config.business.requireAuth),
   pricingEnabled:
     config.pricing?.enabled === undefined
       ? HEADER_NAV_DEFAULT.pricing.enabled
@@ -89,6 +89,22 @@ const toFormValues = (config: HeaderNavModulesConfig): HeaderNavFormValues => ({
     config.rankings?.requireAuth === undefined
       ? HEADER_NAV_DEFAULT.rankings.requireAuth
       : Boolean(config.rankings.requireAuth),
+  photoEnabled:
+    config.photo?.enabled === undefined
+      ? HEADER_NAV_DEFAULT.photo.enabled
+      : Boolean(config.photo.enabled),
+  photoRequireAuth:
+    config.photo?.requireAuth === undefined
+      ? HEADER_NAV_DEFAULT.photo.requireAuth
+      : Boolean(config.photo.requireAuth),
+  videoEnabled:
+    config.video?.enabled === undefined
+      ? HEADER_NAV_DEFAULT.video.enabled
+      : Boolean(config.video.enabled),
+  videoRequireAuth:
+    config.video?.requireAuth === undefined
+      ? HEADER_NAV_DEFAULT.video.requireAuth
+      : Boolean(config.video.requireAuth),
   docs:
     config.docs === undefined ? HEADER_NAV_DEFAULT.docs : Boolean(config.docs),
   about:
@@ -121,6 +137,11 @@ export function HeaderNavigationSection({
       console: values.console,
       docs: values.docs,
       about: values.about,
+      business: {
+        ...(config.business ?? HEADER_NAV_DEFAULT.business),
+        enabled: values.businessEnabled,
+        requireAuth: values.businessRequireAuth,
+      },
       pricing: {
         ...(config.pricing ?? HEADER_NAV_DEFAULT.pricing),
         enabled: values.pricingEnabled,
@@ -130,6 +151,16 @@ export function HeaderNavigationSection({
         ...(config.rankings ?? HEADER_NAV_DEFAULT.rankings),
         enabled: values.rankingsEnabled,
         requireAuth: values.rankingsRequireAuth,
+      },
+      photo: {
+        ...(config.photo ?? HEADER_NAV_DEFAULT.photo),
+        enabled: values.photoEnabled,
+        requireAuth: values.photoRequireAuth,
+      },
+      video: {
+        ...(config.video ?? HEADER_NAV_DEFAULT.video),
+        enabled: values.videoEnabled,
+        requireAuth: values.videoRequireAuth,
       },
     }
 
@@ -178,12 +209,28 @@ export function HeaderNavigationSection({
   const accessModules: Array<{
     enabledKey: keyof HeaderNavFormValues
     requireAuthKey: keyof HeaderNavFormValues
-    requireAuthDependsOn: 'pricingEnabled' | 'rankingsEnabled'
+    requireAuthDependsOn:
+      | 'businessEnabled'
+      | 'pricingEnabled'
+      | 'rankingsEnabled'
+      | 'photoEnabled'
+      | 'videoEnabled'
     title: string
     description: string
     requireAuthTitle: string
     requireAuthDescription: string
   }> = [
+    {
+      enabledKey: 'businessEnabled',
+      requireAuthKey: 'businessRequireAuth',
+      requireAuthDependsOn: 'businessEnabled',
+      title: t('Business Consultation'),
+      description: t('Business consultation page and inquiry submissions.'),
+      requireAuthTitle: t('Require login to access Business Consultation'),
+      requireAuthDescription: t(
+        'Visitors must authenticate before accessing Business Consultation or submitting an inquiry.'
+      ),
+    },
     {
       enabledKey: 'pricingEnabled',
       requireAuthKey: 'pricingRequireAuth',
@@ -206,6 +253,32 @@ export function HeaderNavigationSection({
         'Visitors must authenticate before accessing the rankings page.'
       ),
     },
+    {
+      enabledKey: 'photoEnabled',
+      requireAuthKey: 'photoRequireAuth',
+      requireAuthDependsOn: 'photoEnabled',
+      title: t('Experience Hub'),
+      description: t(
+        'Image and video playground with Seedream and Seedance models.'
+      ),
+      requireAuthTitle: t('Require login to view Experience Hub'),
+      requireAuthDescription: t(
+        'Visitors must authenticate before accessing the Experience Hub.'
+      ),
+    },
+    {
+      enabledKey: 'videoEnabled',
+      requireAuthKey: 'videoRequireAuth',
+      requireAuthDependsOn: 'videoEnabled',
+      title: t('Quick Video'),
+      description: t(
+        'Frontend-only video generation playground with manual model input.'
+      ),
+      requireAuthTitle: t('Require login to view Quick Video'),
+      requireAuthDescription: t(
+        'Visitors must authenticate before accessing Quick Video.'
+      ),
+    },
   ]
 
   return (
@@ -219,7 +292,8 @@ export function HeaderNavigationSection({
             resetLabel='Reset to default'
             saveLabel='Save navigation'
           />
-          <div className='grid gap-4 md:grid-cols-2'>
+
+          <SettingsFormGrid>
             {simpleModules.map((module) => (
               <FormField
                 key={module.key}
@@ -228,8 +302,12 @@ export function HeaderNavigationSection({
                 render={({ field }) => (
                   <SettingsSwitchItem>
                     <SettingsSwitchContent>
-                      <FormLabel>{module.title}</FormLabel>
-                      <FormDescription>{module.description}</FormDescription>
+                      <FormLabel className={formLabelClassName}>
+                        {module.title}
+                      </FormLabel>
+                      <FormDescription className={formDescriptionClassName}>
+                        {module.description}
+                      </FormDescription>
                     </SettingsSwitchContent>
                     <FormControl>
                       <Switch
@@ -242,9 +320,9 @@ export function HeaderNavigationSection({
                 )}
               />
             ))}
-          </div>
+          </SettingsFormGrid>
 
-          <div className='grid gap-4 lg:grid-cols-2'>
+          <SettingsFormGrid>
             {accessModules.map((module) => (
               <SettingsControlGroup key={module.enabledKey}>
                 <FormField
@@ -253,8 +331,12 @@ export function HeaderNavigationSection({
                   render={({ field }) => (
                     <SettingsSwitchItem>
                       <SettingsSwitchContent>
-                        <FormLabel>{module.title}</FormLabel>
-                        <FormDescription>{module.description}</FormDescription>
+                        <FormLabel className={formLabelClassName}>
+                          {module.title}
+                        </FormLabel>
+                        <FormDescription className={formDescriptionClassName}>
+                          {module.description}
+                        </FormDescription>
                       </SettingsSwitchContent>
                       <FormControl>
                         <Switch
@@ -274,8 +356,10 @@ export function HeaderNavigationSection({
                     <SettingsControlChildren>
                       <SettingsSwitchItem className='py-2'>
                         <SettingsSwitchContent>
-                          <FormLabel>{module.requireAuthTitle}</FormLabel>
-                          <FormDescription>
+                          <FormLabel className={formLabelClassName}>
+                            {module.requireAuthTitle}
+                          </FormLabel>
+                          <FormDescription className={formDescriptionClassName}>
                             {module.requireAuthDescription}
                           </FormDescription>
                         </SettingsSwitchContent>
@@ -293,7 +377,7 @@ export function HeaderNavigationSection({
                 />
               </SettingsControlGroup>
             ))}
-          </div>
+          </SettingsFormGrid>
         </SettingsForm>
       </Form>
     </SettingsSection>

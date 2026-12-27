@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 export type HeaderNavAccessConfig = {
   enabled: boolean
   requireAuth: boolean
@@ -24,8 +6,11 @@ export type HeaderNavAccessConfig = {
 export type HeaderNavModulesConfig = {
   home: boolean
   console: boolean
+  business: HeaderNavAccessConfig
   pricing: HeaderNavAccessConfig
   rankings: HeaderNavAccessConfig
+  photo: HeaderNavAccessConfig
+  video: HeaderNavAccessConfig
   docs: boolean
   about: boolean
   [key: string]: boolean | HeaderNavAccessConfig
@@ -41,11 +26,23 @@ export type SidebarModulesAdminConfig = Record<string, SidebarSectionConfig>
 export const HEADER_NAV_DEFAULT: HeaderNavModulesConfig = {
   home: true,
   console: true,
+  business: {
+    enabled: true,
+    requireAuth: false,
+  },
   pricing: {
     enabled: true,
     requireAuth: false,
   },
   rankings: {
+    enabled: true,
+    requireAuth: false,
+  },
+  photo: {
+    enabled: true,
+    requireAuth: false,
+  },
+  video: {
     enabled: true,
     requireAuth: false,
   },
@@ -64,7 +61,6 @@ export const SIDEBAR_MODULES_DEFAULT: SidebarModulesAdminConfig = {
     detail: true,
     token: true,
     log: true,
-    audit: true,
     midjourney: true,
     task: true,
   },
@@ -72,7 +68,6 @@ export const SIDEBAR_MODULES_DEFAULT: SidebarModulesAdminConfig = {
     enabled: true,
     topup: true,
     personal: true,
-    security: true,
   },
   admin: {
     enabled: true,
@@ -98,8 +93,11 @@ const toBoolean = (value: unknown, fallback: boolean): boolean => {
 
 const cloneHeaderNavDefault = (): HeaderNavModulesConfig => ({
   ...HEADER_NAV_DEFAULT,
+  business: { ...HEADER_NAV_DEFAULT.business },
   pricing: { ...HEADER_NAV_DEFAULT.pricing },
   rankings: { ...HEADER_NAV_DEFAULT.rankings },
+  photo: { ...HEADER_NAV_DEFAULT.photo },
+  video: { ...HEADER_NAV_DEFAULT.video },
 })
 
 const parseAccessModule = (
@@ -146,17 +144,32 @@ export function parseHeaderNavModules(
     const parsed = JSON.parse(value) as Record<string, unknown>
     const result: HeaderNavModulesConfig = {
       ...base,
+      business: { ...base.business },
       pricing: { ...base.pricing },
       rankings: { ...base.rankings },
+      photo: { ...base.photo },
+      video: { ...base.video },
     }
 
     Object.entries(parsed).forEach(([key, raw]) => {
+      if (key === 'business') {
+        result.business = parseAccessModule(raw, base.business)
+        return
+      }
       if (key === 'pricing') {
         result.pricing = parseAccessModule(raw, base.pricing)
         return
       }
       if (key === 'rankings') {
         result.rankings = parseAccessModule(raw, base.rankings)
+        return
+      }
+      if (key === 'photo') {
+        result.photo = parseAccessModule(raw, base.photo)
+        return
+      }
+      if (key === 'video') {
+        result.video = parseAccessModule(raw, base.video)
         return
       }
 

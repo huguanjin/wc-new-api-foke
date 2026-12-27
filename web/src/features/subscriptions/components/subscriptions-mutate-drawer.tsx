@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { zodResolver } from '@hookform/resolvers/zod'
 import { CalendarClock, CreditCard, RefreshCw, Settings2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -32,7 +14,6 @@ import {
   sideDrawerSwitchItemClassName,
 } from '@/components/drawer-layout'
 import { Button } from '@/components/ui/button'
-import { Combobox } from '@/components/ui/combobox'
 import {
   Form,
   FormControl,
@@ -62,9 +43,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
-import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import { handleServerError } from '@/lib/handle-server-error'
 
 import {
   createPlan,
@@ -123,11 +102,7 @@ export function SubscriptionsMutateDrawer({
       }
       getGroups()
         .then((res) => {
-          if (res.success) {
-            setGroupOptions(res.data || [])
-          } else {
-            handleServerError(res)
-          }
+          if (res.success) setGroupOptions(res.data || [])
         })
         .catch(() => {})
       // Best-effort — empty list still lets the operator use "+ Create".
@@ -170,8 +145,6 @@ export function SubscriptionsMutateDrawer({
           toast.success(t('Update succeeded'))
           onOpenChange(false)
           triggerRefresh()
-        } else {
-          handleServerError(res)
         }
       } else {
         const res = await createPlan(payload)
@@ -179,12 +152,10 @@ export function SubscriptionsMutateDrawer({
           toast.success(t('Create succeeded'))
           onOpenChange(false)
           triggerRefresh()
-        } else {
-          handleServerError(res)
         }
       }
-    } catch (error) {
-      handleServerError(error, t('Request failed'))
+    } catch {
+      toast.error(t('Request failed'))
     } finally {
       setIsSubmitting(false)
     }
@@ -240,18 +211,15 @@ export function SubscriptionsMutateDrawer({
           `${t('Waffo Pancake product created')}: ${created.product_id}`
         )
       } else {
-        const reason =
-          getPaymentErrorTranslation(res) ??
-          (typeof res.data === 'string' ? res.data : undefined)
-        handleServerError(res.data, undefined, {
-          title: reason
+        const reason = typeof res.data === 'string' ? res.data : undefined
+        toast.error(
+          reason
             ? `${t('Waffo Pancake product creation failed')}: ${reason}`
-            : t('Waffo Pancake product creation failed'),
-        })
+            : t('Waffo Pancake product creation failed')
+        )
       }
     } catch (err) {
-      handleServerError(
-        err,
+      toast.error(
         `${t('Waffo Pancake product creation failed')}: ${err instanceof Error ? err.message : String(err)}`
       )
     } finally {
@@ -407,23 +375,34 @@ export function SubscriptionsMutateDrawer({
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>{t('Upgrade Group')}</FormLabel>
-                      <FormControl>
-                        <Combobox
-                          options={[
-                            { value: '__none__', label: t('No Upgrade') },
-                            ...groupOptions.map((g) => ({
-                              value: g,
-                              label: g,
-                            })),
-                          ]}
-                          onValueChange={(v) =>
-                            field.onChange(v === '__none__' ? '' : v)
-                          }
-                          value={field.value || ''}
-                          className='w-full'
-                          placeholder={t('No Upgrade')}
-                        />
-                      </FormControl>
+                      <Select
+                        items={[
+                          { value: '__none__', label: t('No Upgrade') },
+                          ...groupOptions.map((g) => ({ value: g, label: g })),
+                        ]}
+                        onValueChange={(v) =>
+                          field.onChange(v === '__none__' ? '' : v)
+                        }
+                        value={field.value || ''}
+                      >
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue placeholder={t('No Upgrade')} />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent alignItemWithTrigger={false}>
+                          <SelectGroup>
+                            <SelectItem value='__none__'>
+                              {t('No Upgrade')}
+                            </SelectItem>
+                            {groupOptions.map((g) => (
+                              <SelectItem key={g} value={g}>
+                                {g}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -435,26 +414,39 @@ export function SubscriptionsMutateDrawer({
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>{t('Downgrade Group')}</FormLabel>
-                      <FormControl>
-                        <Combobox
-                          options={[
-                            {
-                              value: '__none__',
-                              label: t('Downgrade to pre-purchase group'),
-                            },
-                            ...groupOptions.map((g) => ({
-                              value: g,
-                              label: g,
-                            })),
-                          ]}
-                          onValueChange={(v) =>
-                            field.onChange(v === '__none__' ? '' : v)
-                          }
-                          value={field.value || ''}
-                          className='w-full'
-                          placeholder={t('Downgrade to pre-purchase group')}
-                        />
-                      </FormControl>
+                      <Select
+                        items={[
+                          {
+                            value: '__none__',
+                            label: t('Downgrade to pre-purchase group'),
+                          },
+                          ...groupOptions.map((g) => ({ value: g, label: g })),
+                        ]}
+                        onValueChange={(v) =>
+                          field.onChange(v === '__none__' ? '' : v)
+                        }
+                        value={field.value || ''}
+                      >
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue
+                              placeholder={t('Downgrade to pre-purchase group')}
+                            />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent alignItemWithTrigger={false}>
+                          <SelectGroup>
+                            <SelectItem value='__none__'>
+                              {t('Downgrade to pre-purchase group')}
+                            </SelectItem>
+                            {groupOptions.map((g) => (
+                              <SelectItem key={g} value={g}>
+                                {g}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
                       <FormDescription>
                         {t(
                           'Downgrade to this group after the subscription expires'
@@ -484,9 +476,7 @@ export function SubscriptionsMutateDrawer({
                         />
                       </FormControl>
                       <FormDescription>
-                        {t(
-                          'Purchases count toward each user’s limit even after expiry. Set to 0 for unlimited purchases.'
-                        )}
+                        {t('0 means unlimited')}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
@@ -793,14 +783,23 @@ export function SubscriptionsMutateDrawer({
                     <FormItem>
                       <FormLabel>Waffo Pancake Product ID</FormLabel>
                       <div className='flex gap-2'>
-                        <Combobox
-                          options={items}
+                        <Select
+                          items={items}
                           value={field.value || ''}
                           onValueChange={(v) => field.onChange(v)}
                           disabled={items.length === 0}
-                          className='w-full flex-1'
-                          placeholder={t('Select a product')}
-                        />
+                        >
+                          <SelectTrigger className='w-full flex-1'>
+                            <SelectValue placeholder={t('Select a product')} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {items.map((item) => (
+                              <SelectItem key={item.value} value={item.value}>
+                                {item.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                         <Button
                           type='button'
                           variant='outline'

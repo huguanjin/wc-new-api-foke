@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import type {
   ColumnDef,
   Row,
@@ -131,9 +113,6 @@ export type DataTablePageProps<TData> = {
    */
   bulkActions?: React.ReactNode
 
-  /** Allow selection actions in the mobile list when opted in. */
-  showMobileBulkActions?: boolean
-
   /**
    * Custom mobile list node — fully replaces the default {@link MobileCardList}.
    */
@@ -144,7 +123,6 @@ export type DataTablePageProps<TData> = {
    * Ignored if `mobile` is provided.
    */
   mobileProps?: {
-    enableRowSelection?: boolean
     getRowKey?: (row: Row<TData>) => string | number
     getRowClassName?: (row: Row<TData>) => string | undefined
   }
@@ -205,9 +183,6 @@ export type DataTablePageProps<TData> = {
    * Whether to render pagination. Defaults to `true`.
    */
   showPagination?: boolean
-
-  /** Minimal previous/next pagination for narrow feature layouts. */
-  compactPagination?: boolean
 
   /**
    * Render pagination via `PageFooterPortal` (sticks to page footer).
@@ -358,7 +333,7 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
 
       {/* Bulk actions are typically a fixed-position toolbar; let the consumer
           handle its own visibility, we just gate it to non-mobile. */}
-      {(!showMobile || props.showMobileBulkActions) && props.bulkActions}
+      {!showMobile && props.bulkActions}
 
       {paginationNode}
     </>
@@ -395,12 +370,7 @@ function renderPagination<TData>(
     return null
   }
 
-  const pagination = (
-    <DataTablePagination
-      table={props.table}
-      compact={props.compactPagination}
-    />
-  )
+  const pagination = <DataTablePagination table={props.table} />
 
   return props.paginationInFooter !== false ? (
     <PageFooterPortal>{pagination}</PageFooterPortal>
@@ -475,7 +445,6 @@ function renderMobile<TData>(
     } else {
       mobileContent = (
         <MobileCardList
-          enableRowSelection={props.mobileProps?.enableRowSelection}
           table={props.table}
           isLoading={props.isLoading}
           emptyTitle={props.emptyTitle}

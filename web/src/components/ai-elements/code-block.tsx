@@ -1,33 +1,10 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 /* eslint-disable react-refresh/only-export-components */
 'use client'
 
-import { javascript } from '@codemirror/lang-javascript'
 import { markdown } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { EditorState, type Extension } from '@codemirror/state'
-import {
-  EditorView,
-  lineNumbers,
-  placeholder as placeholderExtension,
-} from '@codemirror/view'
+import { EditorView, lineNumbers } from '@codemirror/view'
 import { tags as highlightTags } from '@lezer/highlight'
 import {
   CheckIcon,
@@ -80,11 +57,9 @@ type CodeBlockEditorProps = Omit<
 > & {
   actions?: ReactNode
   ariaLabel: string
-  autoFocus?: boolean
   language: BundledLanguage | string
   onChange: (value: string) => void
   onKeyDown?: (event: globalThis.KeyboardEvent) => void
-  placeholder?: string
   rows?: number
   title?: ReactNode
   value: string
@@ -96,7 +71,6 @@ type CodeMirrorCodeViewProps = {
   language: BundledLanguage | string
   onChange?: (value: string) => void
   onKeyDown?: (event: globalThis.KeyboardEvent) => void
-  placeholder?: string
   readOnly?: boolean
   rows?: number
   showLineNumbers?: boolean
@@ -161,8 +135,7 @@ const codeMirrorTheme = EditorView.theme({
     fontFamily: 'var(--font-mono)',
     fontSize: '13px',
     lineHeight: '1.5rem',
-    // CodeMirror already accounts for the content's vertical padding.
-    padding: '0 1rem 0 0',
+    padding: '1rem 1rem 1rem 0',
   },
   '.cm-gutters:empty': {
     display: 'none',
@@ -232,14 +205,6 @@ function getCodeMirrorLanguageExtension(language: BundledLanguage | string) {
     return markdown()
   }
 
-  if (requestedLanguage === 'javascript' || requestedLanguage === 'jsx') {
-    return javascript({ jsx: requestedLanguage === 'jsx' })
-  }
-
-  if (requestedLanguage === 'typescript' || requestedLanguage === 'tsx') {
-    return javascript({ jsx: requestedLanguage === 'tsx', typescript: true })
-  }
-
   return []
 }
 
@@ -282,8 +247,7 @@ function getCodeBlockMaxHeight(
 
 function getCodeMirrorExtensions(options: {
   language: BundledLanguage | string
-  onKeyDown: (event: globalThis.KeyboardEvent) => void
-  placeholder?: string
+  onKeyDown?: (event: globalThis.KeyboardEvent) => void
   readOnly: boolean
   showLineNumbers: boolean
 }): Extension[] {
@@ -294,20 +258,21 @@ function getCodeMirrorExtensions(options: {
     EditorState.tabSize.of(2),
     EditorState.readOnly.of(options.readOnly),
     EditorView.editable.of(!options.readOnly),
-    EditorView.domEventHandlers({
-      keydown(event) {
-        options.onKeyDown(event)
-        return event.defaultPrevented
-      },
-    }),
   ]
-
-  if (options.placeholder) {
-    extensions.push(placeholderExtension(options.placeholder))
-  }
 
   if (options.showLineNumbers) {
     extensions.unshift(lineNumbers())
+  }
+
+  if (options.onKeyDown) {
+    extensions.push(
+      EditorView.domEventHandlers({
+        keydown(event) {
+          options.onKeyDown?.(event)
+          return event.defaultPrevented
+        },
+      })
+    )
   }
 
   return extensions
@@ -319,7 +284,6 @@ function CodeMirrorCodeView({
   language,
   onChange,
   onKeyDown,
-  placeholder,
   readOnly = false,
   rows = 8,
   showLineNumbers = true,
@@ -329,28 +293,21 @@ function CodeMirrorCodeView({
   const editorViewRef = useRef<EditorView | null>(null)
   const initialValueRef = useRef(value)
   const onChangeRef = useRef(onChange)
-  const onKeyDownRef = useRef(onKeyDown)
   const editorMinHeight = `${Math.max(4, rows) * 1.5 + 2}rem`
-  // onKeyDown is delivered through a ref so a new handler identity from the
-  // parent (recreated on every keystroke-driven render) does not invalidate
-  // the extensions and tear down the EditorView, which would reset the cursor
-  // to the document start and make typing appear right-to-left.
   const editorExtensions = useMemo(
     () =>
       getCodeMirrorExtensions({
         language,
-        onKeyDown: (event) => onKeyDownRef.current?.(event),
-        placeholder,
+        onKeyDown,
         readOnly,
         showLineNumbers,
       }),
-    [language, placeholder, readOnly, showLineNumbers]
+    [language, onKeyDown, readOnly, showLineNumbers]
   )
 
   useEffect(() => {
     onChangeRef.current = onChange
-    onKeyDownRef.current = onKeyDown
-  }, [onChange, onKeyDown])
+  }, [onChange])
 
   useEffect(() => {
     const editorHost = editorHostRef.current
@@ -382,10 +339,6 @@ function CodeMirrorCodeView({
   }, [autoFocus, editorExtensions])
 
   useEffect(() => {
-    // Track the latest value so a future editor rebuild (e.g. language change)
-    // starts from the current document instead of the mount-time snapshot.
-    initialValueRef.current = value
-
     const editorView = editorViewRef.current
     if (!editorView) {
       return
@@ -599,12 +552,10 @@ export const CodeBlock = ({
 export const CodeBlockEditor = ({
   actions,
   ariaLabel,
-  autoFocus = true,
   className,
   language,
   onChange,
   onKeyDown,
-  placeholder,
   rows = 8,
   title,
   value,
@@ -621,11 +572,10 @@ export const CodeBlockEditor = ({
     >
       <CodeMirrorCodeView
         ariaLabel={ariaLabel}
-        autoFocus={autoFocus}
+        autoFocus
         language={language}
         onChange={onChange}
         onKeyDown={onKeyDown}
-        placeholder={placeholder}
         rows={rows}
         showLineNumbers
         value={value}

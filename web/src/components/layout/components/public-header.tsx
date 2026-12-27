@@ -1,41 +1,21 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
 import { LanguageSwitcher } from '@/components/language-switcher'
+import { NotificationDialog } from '@/components/notification-dialog'
 import { NotificationPopover } from '@/components/notification-popover'
 import { ProfileDropdown } from '@/components/profile-dropdown'
-import { ThemeSwitch } from '@/components/theme-switch'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { SystemUpdateAction } from '@/features/system-update/system-update-action'
 import { useNotifications } from '@/hooks/use-notifications'
 import { useSystemConfig } from '@/hooks/use-system-config'
-import { useTopNavLinks } from '@/hooks/use-top-nav-links'
+import { useTopNavLinks, type TopNavLink } from '@/hooks/use-top-nav-links'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { defaultTopNavLinks } from '../config/top-nav.config'
-import type { TopNavLink } from '../types'
 import { HeaderLogo } from './header-logo'
 
 const AUTH_PROMPT_SECONDS = 5
@@ -65,7 +45,6 @@ export interface PublicHeaderProps {
 export function PublicHeader(props: PublicHeaderProps) {
   const {
     navLinks = defaultTopNavLinks,
-    showThemeSwitch = true,
     showLanguageSwitcher = true,
     logo: customLogo,
     siteName: customSiteName,
@@ -90,37 +69,22 @@ export function PublicHeader(props: PublicHeaderProps) {
     logoLoaded,
   } = useSystemConfig()
   const dynamicLinks = useTopNavLinks()
-  const notifications = useNotifications()
   const routerState = useRouterState()
   const pathname = routerState.location.pathname
+  const isHomeHero = pathname === '/' && !scrolled && !mobileOpen
+  const isBusiness =
+    pathname === '/business' || pathname.startsWith('/business/')
+  const shouldAutoOpenNotificationDialog = showNotifications && pathname === '/'
+  const notifications = useNotifications({
+    autoOpenDialog: shouldAutoOpenNotificationDialog,
+  })
 
   const user = auth.user
   const isAuthenticated = !!user
   const displaySiteName = customSiteName || systemName
-  const links = dynamicLinks.length > 0 ? dynamicLinks : navLinks
-
-  let logoContent: ReactNode = (
-    <HeaderLogo
-      src={systemLogo}
-      loading={loading}
-      logoLoaded={logoLoaded}
-      className='size-full rounded-lg object-contain'
-    />
-  )
-  if (customLogo) logoContent = customLogo
-  if (loading) logoContent = <Skeleton className='size-full rounded-lg' />
-
-  let authContent = (
-    <Button
-      size='sm'
-      className='h-8 rounded-lg px-3.5 text-xs font-medium'
-      render={<Link to='/sign-in' />}
-    >
-      {t('Sign in')}
-    </Button>
-  )
-  if (isAuthenticated) authContent = <ProfileDropdown />
-  if (loading) authContent = <Skeleton className='h-8 w-20 rounded-lg' />
+  const links: TopNavLink[] =
+    props.navLinks ?? (dynamicLinks.length > 0 ? dynamicLinks : navLinks)
+  const visibleMobileLinks = props.mobileLinks ?? links
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 20)
@@ -130,9 +94,22 @@ export function PublicHeader(props: PublicHeaderProps) {
   }, [])
 
   useEffect(() => {
-    document.body.style.overflow = mobileOpen ? 'hidden' : ''
+    if (!mobileOpen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileOpen(false)
+    }
+    const desktop = window.matchMedia('(min-width: 1280px)')
+    const closeOnDesktop = () => {
+      if (desktop.matches) setMobileOpen(false)
+    }
+    document.addEventListener('keydown', closeOnEscape)
+    desktop.addEventListener('change', closeOnDesktop)
     return () => {
-      document.body.style.overflow = ''
+      document.body.style.overflow = previousOverflow
+      document.removeEventListener('keydown', closeOnEscape)
+      desktop.removeEventListener('change', closeOnDesktop)
     }
   }, [mobileOpen])
 
@@ -197,63 +174,132 @@ export function PublicHeader(props: PublicHeaderProps) {
     [t]
   )
 
+  let brandLogo = customLogo ?? (
+    <HeaderLogo
+      src={systemLogo}
+      loading={loading}
+      logoLoaded={logoLoaded}
+      className='size-full rounded-lg object-contain'
+    />
+  )
+  if (loading) brandLogo = <Skeleton className='size-full rounded-lg' />
+
+  let authAction = (
+    <Button
+      size='sm'
+      className={cn(
+        'h-8 rounded-full px-3.5 text-xs font-medium transition-colors duration-200',
+        isHomeHero &&
+          'bg-white text-slate-950 hover:bg-white/90 hover:text-slate-950 focus-visible:ring-white/35'
+      )}
+      render={<Link to='/sign-in' />}
+    >
+      {t('Sign in')}
+    </Button>
+  )
+  if (isAuthenticated) authAction = <ProfileDropdown />
+  if (loading) authAction = <Skeleton className='h-8 w-20 rounded-lg' />
+
   return (
     <>
-      <header className='pointer-events-none fixed inset-x-0 top-0 z-50'>
+      <header
+        className={cn(
+          'pointer-events-none fixed inset-x-0 top-0 z-50',
+          props.className
+        )}
+      >
         <div
           className={cn(
             'pointer-events-auto mx-auto transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
-            scrolled ? 'max-w-[52rem] px-3 pt-3' : 'max-w-7xl px-4 pt-0 md:px-6'
+            isBusiness && 'business-header-shell',
+            scrolled ? 'max-w-7xl px-3 pt-3' : 'max-w-7xl px-4 pt-0 md:px-6'
           )}
         >
           <nav
             className={cn(
-              'flex items-center justify-between gap-2 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
+              'flex items-center justify-between transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
               scrolled
                 ? 'bg-background/60 ring-border/50 h-12 rounded-2xl pr-1.5 pl-4 shadow-[0_2px_16px_-6px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.02)] ring-[0.5px] backdrop-blur-2xl dark:shadow-[0_2px_16px_-6px_rgba(0,0,0,0.4)]'
-                : 'h-16 px-2'
+                : 'h-16 px-2',
+              isBusiness && 'business-header-nav',
+              isHomeHero &&
+                'rounded-2xl bg-slate-950/18 text-white shadow-[0_18px_60px_-38px_rgba(15,23,42,0.75)] ring-1 ring-white/8 backdrop-blur-sm'
             )}
           >
             {/* Logo */}
-            <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1 lg:min-w-36'>
-              <Link
-                to={homeUrl}
-                className='group flex min-w-0 items-center gap-2.5'
+            <Link
+              to={homeUrl}
+              className={cn(
+                'group flex shrink-0 items-center gap-2.5 transition-colors duration-200',
+                isBusiness && 'business-header-brand',
+                isHomeHero ? 'text-white' : 'text-foreground'
+              )}
+            >
+              <div
+                className={cn(
+                  'flex shrink-0 items-center justify-center transition-all duration-300 group-hover:scale-105 group-hover:rotate-3',
+                  scrolled ? 'size-10' : 'size-12',
+                  isBusiness && 'business-header-logo'
+                )}
               >
-                <div className='flex size-7 shrink-0 items-center justify-center transition-all duration-300 group-hover:scale-105'>
-                  {logoContent}
-                </div>
-                <span
-                  className='max-w-48 truncate text-sm font-semibold tracking-tight'
-                  title={displaySiteName}
-                >
-                  {loading ? (
-                    <Skeleton className='h-4 w-16' />
-                  ) : (
-                    displaySiteName
-                  )}
-                </span>
-              </Link>
-              <SystemUpdateAction presentation='version' />
-            </div>
+                {brandLogo}
+              </div>
+              <span
+                className={cn(
+                  'font-semibold tracking-tight',
+                  isHomeHero ? 'text-[15px]' : 'text-sm'
+                )}
+              >
+                {loading ? <Skeleton className='h-4 w-16' /> : displaySiteName}
+              </span>
+            </Link>
 
             {/* Desktop nav */}
-            <div className='hidden min-w-0 items-center gap-0.5 lg:flex'>
+            <div
+              className={cn(
+                'hidden items-center gap-0.5 xl:flex',
+                isBusiness && 'business-header-links',
+                props.showNavigation === false && 'xl:hidden'
+              )}
+            >
               {links.map((link) => {
-                const isActive = pathname === link.href
+                const isActive =
+                  pathname === link.href ||
+                  (link.href !== '/' && pathname.startsWith(`${link.href}/`))
+                const linkClassName = link.accent
+                  ? cn(
+                      'rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2',
+                      isHomeHero
+                        ? 'bg-white/18 text-white hover:bg-white/24 focus-visible:ring-white/40'
+                        : 'bg-[#f0ebff] text-[#6332C1] hover:bg-[#e8deff] focus-visible:ring-[#6332C1]/25 dark:bg-violet-400/15 dark:text-violet-300',
+                      isBusiness && 'business-header-accent',
+                      isActive &&
+                        (isHomeHero
+                          ? 'bg-white/24'
+                          : 'bg-[#ebe3ff] text-[#6332C1]')
+                    )
+                  : cn(
+                      'relative rounded-full px-3 py-1.5 text-[13px] font-medium transition-all duration-200 after:absolute after:right-3 after:-bottom-0.5 after:left-3 after:h-px after:origin-center after:scale-x-0 after:bg-current after:opacity-0 after:transition-all after:duration-200 focus-visible:outline-none focus-visible:ring-2',
+                      isHomeHero
+                        ? 'text-white/78 hover:bg-transparent hover:text-white hover:after:scale-x-100 hover:after:opacity-70 focus-visible:ring-white/40'
+                        : 'text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring/50',
+                      isActive &&
+                        (isHomeHero
+                          ? 'bg-transparent text-white after:scale-x-100 after:opacity-80'
+                          : 'bg-muted text-foreground')
+                    )
                 if (link.external) {
                   return (
                     <a
-                      key={`${link.title}:${link.href}`}
+                      key={link.href}
                       href={link.href}
-                      title={t(link.title)}
                       target='_blank'
                       rel='noopener noreferrer'
                       aria-disabled={link.disabled}
                       tabIndex={link.disabled ? -1 : undefined}
                       onClick={(event) => handleNavLinkClick(event, link)}
                       className={cn(
-                        'text-muted-foreground hover:text-foreground min-w-0 truncate rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-200',
+                        linkClassName,
                         link.disabled && 'pointer-events-none opacity-50'
                       )}
                     >
@@ -263,16 +309,13 @@ export function PublicHeader(props: PublicHeaderProps) {
                 }
                 return (
                   <Link
-                    key={`${link.title}:${link.href}`}
+                    key={link.href}
                     to={link.href}
-                    title={t(link.title)}
                     disabled={link.disabled}
+                    aria-current={isActive ? 'page' : undefined}
                     onClick={(event) => handleNavLinkClick(event, link)}
                     className={cn(
-                      'min-w-0 truncate rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-200',
-                      isActive
-                        ? 'text-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
+                      linkClassName,
                       link.disabled && 'pointer-events-none opacity-50'
                     )}
                   >
@@ -281,14 +324,25 @@ export function PublicHeader(props: PublicHeaderProps) {
                 )
               })}
 
-              {(showLanguageSwitcher ||
-                showThemeSwitch ||
-                showNotifications) && (
-                <div className='bg-border/40 mx-2 h-4 w-px' />
+              {(showLanguageSwitcher || showNotifications) && (
+                <div
+                  className={cn(
+                    'mx-2 h-4 w-px',
+                    isHomeHero ? 'bg-white/25' : 'bg-border/30'
+                  )}
+                />
               )}
 
-              {showLanguageSwitcher && <LanguageSwitcher />}
-              {showThemeSwitch && <ThemeSwitch />}
+              {showLanguageSwitcher && (
+                <div
+                  className={cn(
+                    isHomeHero &&
+                      '[&_button]:text-white [&_button]:hover:bg-transparent [&_button]:hover:text-white [&_button]:aria-expanded:bg-transparent [&_button]:aria-expanded:text-white'
+                  )}
+                >
+                  <LanguageSwitcher />
+                </div>
+              )}
               {showNotifications && (
                 <NotificationPopover
                   open={notifications.popoverOpen}
@@ -299,20 +353,44 @@ export function PublicHeader(props: PublicHeaderProps) {
                   notice={notifications.notice}
                   announcements={notifications.announcements}
                   loading={notifications.loading}
+                  className={
+                    isHomeHero
+                      ? 'rounded-full text-white hover:bg-transparent hover:text-white'
+                      : 'rounded-full'
+                  }
                 />
               )}
 
               {showAuthButtons && (
                 <>
-                  <div className='bg-border/40 mx-1 h-4 w-px' />
-                  {authContent}
+                  <div
+                    className={cn(
+                      'mx-1 h-4 w-px',
+                      isHomeHero ? 'bg-white/25' : 'bg-border/40'
+                    )}
+                  />
+                  {authAction}
                 </>
               )}
             </div>
 
             {/* Mobile: compact actions + hamburger */}
-            <div className='flex shrink-0 items-center gap-2 lg:hidden'>
-              {showThemeSwitch && <ThemeSwitch />}
+            <div
+              className={cn(
+                'flex items-center gap-2 xl:hidden',
+                isBusiness && 'business-header-mobile'
+              )}
+            >
+              {showLanguageSwitcher && (
+                <div
+                  className={cn(
+                    isHomeHero &&
+                      '[&_button]:text-white [&_button]:hover:bg-transparent [&_button]:hover:text-white [&_button]:aria-expanded:bg-transparent [&_button]:aria-expanded:text-white'
+                  )}
+                >
+                  <LanguageSwitcher />
+                </div>
+              )}
               {showAuthButtons && !loading && isAuthenticated && (
                 <ProfileDropdown />
               )}
@@ -320,9 +398,15 @@ export function PublicHeader(props: PublicHeaderProps) {
                 type='button'
                 variant='ghost'
                 size='icon'
-                className='size-9'
+                className={cn(
+                  'size-9 rounded-full',
+                  isHomeHero &&
+                    'text-white hover:bg-transparent hover:text-white'
+                )}
                 onClick={() => setMobileOpen((v) => !v)}
                 aria-label={t('Toggle navigation menu')}
+                aria-expanded={mobileOpen}
+                aria-controls='public-mobile-navigation'
               >
                 <div className='relative size-4'>
                   <span
@@ -352,8 +436,11 @@ export function PublicHeader(props: PublicHeaderProps) {
 
       {/* Mobile full-screen overlay */}
       <div
+        id='public-mobile-navigation'
+        inert={!mobileOpen}
+        aria-hidden={!mobileOpen}
         className={cn(
-          'bg-background/98 fixed inset-0 z-40 backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] lg:pointer-events-none lg:hidden',
+          'bg-background/98 fixed inset-0 z-40 backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] xl:pointer-events-none xl:hidden',
           mobileOpen
             ? 'pointer-events-auto opacity-100'
             : 'pointer-events-none opacity-0'
@@ -361,14 +448,18 @@ export function PublicHeader(props: PublicHeaderProps) {
       >
         <div className='flex h-full flex-col justify-between px-8 pt-20 pb-10'>
           <nav className='flex flex-col gap-1'>
-            {links.map((link, i) => {
-              const isActive = pathname === link.href
+            {visibleMobileLinks.map((link, i) => {
+              const isActive =
+                pathname === link.href ||
+                (link.href !== '/' && pathname.startsWith(`${link.href}/`))
               const linkClassName = cn(
                 'flex items-center gap-3 py-3 text-base font-medium tracking-tight transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]',
                 mobileOpen
                   ? 'translate-y-0 opacity-100'
                   : 'translate-y-4 opacity-0',
                 isActive ? 'text-foreground' : 'text-muted-foreground',
+                link.accent &&
+                  'font-semibold text-[#6332C1] dark:text-violet-300',
                 link.disabled && 'pointer-events-none opacity-50'
               )
               const transitionStyle = {
@@ -377,7 +468,7 @@ export function PublicHeader(props: PublicHeaderProps) {
               if (link.external) {
                 return (
                   <a
-                    key={`${link.title}:${link.href}`}
+                    key={link.href}
                     href={link.href}
                     target='_blank'
                     rel='noopener noreferrer'
@@ -393,9 +484,10 @@ export function PublicHeader(props: PublicHeaderProps) {
               }
               return (
                 <Link
-                  key={`${link.title}:${link.href}`}
+                  key={link.href}
                   to={link.href}
                   disabled={link.disabled}
+                  aria-current={isActive ? 'page' : undefined}
                   onClick={(event) => handleNavLinkClick(event, link, true)}
                   className={linkClassName}
                   style={transitionStyle}
@@ -427,6 +519,19 @@ export function PublicHeader(props: PublicHeaderProps) {
           </div>
         </div>
       </div>
+
+      {shouldAutoOpenNotificationDialog && (
+        <NotificationDialog
+          open={notifications.dialogOpen}
+          onOpenChange={notifications.setDialogOpen}
+          activeTab={notifications.activeTab}
+          onTabChange={notifications.setActiveTab}
+          notice={notifications.notice}
+          announcements={notifications.announcements}
+          loading={notifications.loading}
+          onCloseToday={notifications.closeToday}
+        />
+      )}
 
       <Dialog
         open={!!authPromptTarget}

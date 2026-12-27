@@ -30,7 +30,6 @@ const OBFUSCATED_KEYS = [
 ]
 
 const BRAND_AND_LITERAL_KEYS = new Set([
-  '1M token',
   'AI Proxy',
   'AIGC2D',
   'Alipay',
@@ -38,7 +37,6 @@ const BRAND_AND_LITERAL_KEYS = new Set([
   'API URL',
   'API2GPT',
   'AccessKey / SecretAccessKey',
-  'AstrLink',
   'AZURE_OPENAI_ENDPOINT *',
   'Baidu V2',
   'CC Switch',
@@ -49,7 +47,6 @@ const BRAND_AND_LITERAL_KEYS = new Set([
   'Client Secret',
   'Cloudflare',
   'Cohere',
-  'credit',
   'DeepSeek',
   'Discord',
   'DoubaoVideo',

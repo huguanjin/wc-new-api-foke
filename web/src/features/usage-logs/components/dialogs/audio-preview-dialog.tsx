@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { ExternalLink, Copy, Music } from 'lucide-react'
 import { useState, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -26,17 +8,26 @@ import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Spinner } from '@/components/ui/spinner'
 
-import type { AudioClip } from '../../types'
-
-export type { AudioClip }
+export interface AudioClip {
+  clip_id?: string
+  id?: string
+  title?: string
+  tags?: string
+  duration?: number
+  audio_url?: string
+  image_url?: string
+  image_large_url?: string
+  metadata?: {
+    tags?: string
+    duration?: number
+  }
+}
 
 interface AudioPreviewDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   clips: AudioClip[]
-  loading?: boolean
 }
 
 function formatDuration(seconds?: number): string {
@@ -139,29 +130,6 @@ export function AudioPreviewDialog(props: AudioPreviewDialogProps) {
   const { t } = useTranslation()
   const clips = Array.isArray(props.clips) ? props.clips : []
 
-  let body = (
-    <ScrollArea className='max-h-[60vh]'>
-      <div className='space-y-3 pr-2'>
-        {clips.map((clip, idx) => (
-          <AudioClipCard key={clip.clip_id || clip.id || idx} clip={clip} />
-        ))}
-      </div>
-    </ScrollArea>
-  )
-  if (props.loading) {
-    body = (
-      <div className='flex justify-center py-4' aria-label={t('Loading...')}>
-        <Spinner />
-      </div>
-    )
-  } else if (clips.length === 0) {
-    body = (
-      <p className='text-muted-foreground py-4 text-center text-sm'>
-        {t('None')}
-      </p>
-    )
-  }
-
   return (
     <Dialog
       open={props.open}
@@ -179,7 +147,19 @@ export function AudioPreviewDialog(props: AudioPreviewDialogProps) {
       contentHeight='auto'
       bodyClassName='space-y-4'
     >
-      {body}
+      {clips.length === 0 ? (
+        <p className='text-muted-foreground py-4 text-center text-sm'>
+          {t('None')}
+        </p>
+      ) : (
+        <ScrollArea className='max-h-[60vh]'>
+          <div className='space-y-3 pr-2'>
+            {clips.map((clip, idx) => (
+              <AudioClipCard key={clip.clip_id || clip.id || idx} clip={clip} />
+            ))}
+          </div>
+        </ScrollArea>
+      )}
     </Dialog>
   )
 }

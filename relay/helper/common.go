@@ -1,163 +1,18 @@
 package helper
 
 import (
-	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
-	"sync"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
-	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
-
-// streamKeepAliveWriter 在业务写入前保活，写入开始时等待心跳退出。
-type streamKeepAliveWriter struct {
-	gin.ResponseWriter
-	mutex       sync.Mutex
-	cancel      context.CancelFunc
-	done        chan struct{}
-	pingContext *gin.Context
-}
-
-func (writer *streamKeepAliveWriter) stop() {
-	writer.cancel()
-	<-writer.done
-}
-
-func (writer *streamKeepAliveWriter) Unwrap() http.ResponseWriter {
-	return writer.ResponseWriter
-}
-
-func (writer *streamKeepAliveWriter) Write(data []byte) (int, error) {
-	writer.stop()
-	return writer.ResponseWriter.Write(data)
-}
-
-func (writer *streamKeepAliveWriter) WriteString(data string) (int, error) {
-	writer.stop()
-	return writer.ResponseWriter.WriteString(data)
-}
-
-func (writer *streamKeepAliveWriter) WriteHeader(status int) {
-	writer.stop()
-	writer.ResponseWriter.WriteHeader(status)
-}
-
-func (writer *streamKeepAliveWriter) WriteHeaderNow() {
-	writer.stop()
-	writer.ResponseWriter.WriteHeaderNow()
-}
-
-func (writer *streamKeepAliveWriter) Flush() {
-	writer.stop()
-	writer.ResponseWriter.Flush()
-}
-
-func (writer *streamKeepAliveWriter) Status() int {
-	writer.mutex.Lock()
-	defer writer.mutex.Unlock()
-	return writer.ResponseWriter.Status()
-}
-
-func (writer *streamKeepAliveWriter) Size() int {
-	writer.mutex.Lock()
-	defer writer.mutex.Unlock()
-	return writer.ResponseWriter.Size()
-}
-
-func (writer *streamKeepAliveWriter) Written() bool {
-	writer.mutex.Lock()
-	defer writer.mutex.Unlock()
-	return writer.ResponseWriter.Written()
-}
-
-func (writer *streamKeepAliveWriter) ping() error {
-	writer.mutex.Lock()
-	defer writer.mutex.Unlock()
-	return PingData(writer.pingContext)
-}
-
-// StartStreamKeepAlive 按 interval 发送心跳，覆盖请求准备和重试；业务写入开始后交给流处理器。
-// 内层请求复用外层的保活，内层清理不会提前结束它。
-func StartStreamKeepAlive(c *gin.Context, interval time.Duration) func() {
-	if previous := keepAliveWriter(c); previous != nil {
-		select {
-		case <-previous.done:
-			if c.Writer == gin.ResponseWriter(previous) {
-				c.Writer = previous.ResponseWriter
-			}
-		default:
-			return func() {}
-		}
-	}
-	if requestContextDone(c) {
-		return func() {}
-	}
-	if interval <= 0 {
-		interval = DefaultPingInterval
-	}
-	SetEventStreamHeaders(c)
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Minute)
-	pingContext := c.Copy()
-	// 心跳使用原 writer，业务写入才会触发交接。
-	pingContext.Writer = c.Writer
-	writer := &streamKeepAliveWriter{ResponseWriter: c.Writer, cancel: cancel, done: make(chan struct{}), pingContext: pingContext}
-	c.Writer = writer
-	go writer.keepAlive(ctx, interval)
-	return writer.stop
-}
-
-// keepAliveWriter 返回 c.Writer 链上的请求保活，包括被其他 writer（如请求插件的回复检查）包裹的情况。
-func keepAliveWriter(c *gin.Context) *streamKeepAliveWriter {
-	var writer http.ResponseWriter = c.Writer
-	for writer != nil {
-		if keepAlive, ok := writer.(*streamKeepAliveWriter); ok {
-			return keepAlive
-		}
-		unwrapper, ok := writer.(interface{ Unwrap() http.ResponseWriter })
-		if !ok {
-			return nil
-		}
-		writer = unwrapper.Unwrap()
-	}
-	return nil
-}
-
-func (writer *streamKeepAliveWriter) keepAlive(ctx context.Context, interval time.Duration) {
-	defer close(writer.done)
-	defer writer.cancel()
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			logger.LogDebug(writer.pingContext, "SSE ping goroutine panic recovered: %v", recovered)
-		}
-	}()
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if ctx.Err() != nil || writer.ping() != nil {
-				return
-			}
-		}
-	}
-}
 
 func FlushWriter(c *gin.Context) (err error) {
 	defer func() {
@@ -180,20 +35,6 @@ func FlushWriter(c *gin.Context) (err error) {
 	}
 
 	flusher.Flush()
-	// Gin's http.Flusher wrapper discards the underlying FlushError result.
-	// Flush wrappers first so their buffers are preserved, then surface any
-	// stored write error from an error-aware writer underneath them.
-	var writer http.ResponseWriter = c.Writer
-	for {
-		if flusher, ok := writer.(interface{ FlushError() error }); ok {
-			return flusher.FlushError()
-		}
-		unwrapper, ok := writer.(interface{ Unwrap() http.ResponseWriter })
-		if !ok {
-			break
-		}
-		writer = unwrapper.Unwrap()
-	}
 	return nil
 }
 
@@ -215,7 +56,6 @@ func SetEventStreamHeaders(c *gin.Context) {
 	c.Writer.Header().Set("Connection", "keep-alive")
 	c.Writer.Header().Set("Transfer-Encoding", "chunked")
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
-	c.Writer = &streamResponseWriter{ResponseWriter: c.Writer}
 }
 
 func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {
@@ -225,7 +65,7 @@ func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {
 
 	jsonData, err := common.Marshal(resp)
 	if err != nil {
-		common.SysError(common.LogText("error marshalling stream response: %s", err.Error()))
+		common.SysError("error marshalling stream response: " + err.Error())
 	} else {
 		c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
 		c.Render(-1, common.CustomEvent{Data: "data: " + string(jsonData)})
@@ -234,109 +74,23 @@ func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {
 	return nil
 }
 
-func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) error {
-	return writeStreamEvent(c, resp.Type, data)
+func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) {
+	if requestContextDone(c) {
+		return
+	}
+
+	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
+	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("data: %s\n", data)})
+	_ = FlushWriter(c)
 }
 
 func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data string) error {
-	return writeStreamEvent(c, resp.Type, data)
-}
-
-// PublicErrorFrame leaves ordinary websocket frames in their original buffer.
-func PublicErrorFrame(c *gin.Context, frame []byte) []byte {
-	if !bytes.Contains(frame, []byte("error")) && !bytes.Contains(frame, []byte("response.failed")) {
-		return frame
-	}
-	return []byte(PublicErrorEvent(c, string(frame)))
-}
-
-// PublicErrorEvent covers passthrough streams, which can fail after HTTP 200.
-// Only touch protocol errors, never model output or tool arguments.
-func PublicErrorEvent(c *gin.Context, data string) string {
-	if !strings.Contains(data, `"error"`) && !strings.Contains(data, `"response.failed"`) && !strings.Contains(data, `"response.error"`) {
-		return data
-	}
-	event := gjson.Parse(data)
-	path := "error"
-	detail := event.Get(path)
-	if !detail.Exists() {
-		path = "response.error"
-		detail = event.Get(path)
-	}
-	if !detail.Exists() {
-		switch event.Get("type").Str {
-		case "error", "response.error", "response.failed":
-			path = "message"
-			detail = event.Get(path)
-		default:
-			return data
-		}
-	}
-	status := 0
-	for _, field := range []gjson.Result{event.Get("status"), event.Get("status_code"), event.Get("response.status_code"), detail.Get("status"), detail.Get("status_code"), detail.Get("code"), event.Get("code")} {
-		if code := field.Int(); code >= 400 && code <= 599 {
-			status = int(code)
-			break
-		}
-	}
-	message := detail.String()
-	if detail.IsObject() {
-		message = detail.Get("message").Str
-	}
-	status = i18n.PublicRelayStatus(status, message)
-	public := i18n.PublicRelayMessage(c, status, message)
-	if public == message && status != http.StatusTooManyRequests {
-		// A group can also be present only in the provider's metadata.
-		if !detail.IsObject() || i18n.PublicRelayMessage(c, status, detail.Raw) == detail.Raw {
-			return data
-		}
-	}
-	var replacement any = public
-	if detail.IsObject() {
-		code := "upstream_error"
-		if status == http.StatusTooManyRequests {
-			code = "rate_limit_error"
-		}
-		publicDetail := gin.H{"message": public, "type": code, "code": code}
-		for _, field := range []string{"status", "status_code"} {
-			if detail.Get(field).Int() >= 400 && detail.Get(field).Int() <= 599 {
-				publicDetail[field] = status
-			}
-		}
-		replacement = publicDetail
-	}
-	encoded, err := common.Marshal(replacement)
-	if err == nil {
-		if patched, err := sjson.SetRaw(data, path, string(encoded)); err == nil {
-			if status == http.StatusTooManyRequests {
-				for _, field := range []string{"status", "status_code", "response.status_code", "code"} {
-					if value := event.Get(field).Int(); value >= 500 && value < 600 {
-						patched, err = sjson.Set(patched, field, status)
-						if err != nil {
-							return `{"type":"error","error":{"type":"rate_limit_error","code":"rate_limit_error","message":"429"}}`
-						}
-					}
-				}
-			}
-			return patched
-		}
-	}
-	return `{"type":"error","error":{"type":"upstream_error"}}`
-}
-
-func writeStreamEvent(c *gin.Context, eventType, data string) error {
 	if requestContextDone(c) {
 		return fmt.Errorf("request context done: %w", c.Request.Context().Err())
 	}
 
-	event := common.CustomEvent{Data: fmt.Sprintf("event: %s\n", eventType)}
-	if err := event.Render(c.Writer); err != nil {
-		return err
-	}
-	event.Data = fmt.Sprintf("data: %s", PublicErrorEvent(c, data))
-	if err := event.Render(c.Writer); err != nil {
-		return err
-	}
+	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
+	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("data: %s", data)})
 	return FlushWriter(c)
 }
 
@@ -349,7 +103,7 @@ func StringData(c *gin.Context, str string) error {
 		return fmt.Errorf("request context done: %w", c.Request.Context().Err())
 	}
 
-	c.Render(-1, common.CustomEvent{Data: "data: " + PublicErrorEvent(c, str)})
+	c.Render(-1, common.CustomEvent{Data: "data: " + str})
 	return FlushWriter(c)
 }
 
@@ -368,7 +122,7 @@ func PingData(c *gin.Context) error {
 	return FlushWriter(c)
 }
 
-func ObjectData(c *gin.Context, object any) error {
+func ObjectData(c *gin.Context, object interface{}) error {
 	if object == nil {
 		return errors.New("object is nil")
 	}
@@ -383,47 +137,22 @@ func Done(c *gin.Context) {
 	_ = StringData(c, "[DONE]")
 }
 
-// StreamErrorData ends a stream whose response has already started with an
-// error event in the client's protocol, and records the failure on the
-// response stream status.
-func StreamErrorData(c *gin.Context, format types.RelayFormat, apiError *types.NewAPIError) {
-	status, _ := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
-	// An adaptor can return an error for a refund after it has already sent
-	// response.failed. Appending a Chat error and [DONE] corrupts that stream.
-	if format == types.RelayFormatOpenAIResponses && status.ResponseFailed() {
-		return
-	}
-	if status == nil {
-		status = relaycommon.NewStreamStatus()
-		common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, status)
-	}
-	status.MarkFailed(string(apiError.GetErrorCode()), string(apiError.GetErrorType()), apiError.StatusCode)
-	apiError = i18n.PublicRelayError(c, apiError)
-	upstreamURLs := common.UpstreamAddresses(c)
-	if format == types.RelayFormatClaude {
-		_ = ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: apiError.ToClaudeError(upstreamURLs...)})
-		return
-	}
-	_ = ObjectData(c, gin.H{"error": apiError.ToOpenAIError(upstreamURLs...)})
-	Done(c)
-}
-
 func WssString(c *gin.Context, ws *websocket.Conn, str string) error {
 	if ws == nil {
-		logger.LogError(c, common.LogText("websocket connection is nil"))
+		logger.LogError(c, "websocket connection is nil")
 		return errors.New("websocket connection is nil")
 	}
 	//common.LogInfo(c, fmt.Sprintf("sending message: %s", str))
 	return ws.WriteMessage(1, []byte(str))
 }
 
-func WssObject(c *gin.Context, ws *websocket.Conn, object any) error {
+func WssObject(c *gin.Context, ws *websocket.Conn, object interface{}) error {
 	jsonData, err := common.Marshal(object)
 	if err != nil {
 		return fmt.Errorf("error marshalling object: %w", err)
 	}
 	if ws == nil {
-		logger.LogError(c, common.LogText("websocket connection is nil"))
+		logger.LogError(c, "websocket connection is nil")
 		return errors.New("websocket connection is nil")
 	}
 	//common.LogInfo(c, fmt.Sprintf("sending message: %s", jsonData))

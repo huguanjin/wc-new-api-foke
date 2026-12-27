@@ -1,22 +1,5 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
-import { describe, expect, test } from 'vitest'
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
 
 import {
   CHANNEL_FIELD_UPDATE_DELAY_MS,
@@ -30,7 +13,7 @@ function createFakeTimers() {
   return {
     timers: {
       setTimeout: (callback: () => void, delay: number) => {
-        expect(delay).toBe(CHANNEL_FIELD_UPDATE_DELAY_MS)
+        assert.equal(delay, CHANNEL_FIELD_UPDATE_DELAY_MS)
         const id = nextId++
         pending.set(id, callback)
         return id
@@ -62,11 +45,11 @@ describe('channel field update scheduler', () => {
     scheduler.schedule(1)
     scheduler.schedule(2)
     scheduler.schedule(3)
-    expect(updates).toEqual([])
-    expect(fake.pendingCount).toBe(1)
+    assert.deepEqual(updates, [])
+    assert.equal(fake.pendingCount, 1)
 
     fake.fireAll()
-    expect(updates).toEqual([3])
+    assert.deepEqual(updates, [3])
   })
 
   test('flush commits the pending value immediately and cancels the timer', () => {
@@ -79,11 +62,11 @@ describe('channel field update scheduler', () => {
 
     scheduler.schedule(7)
     scheduler.flush()
-    expect(updates).toEqual([7])
-    expect(fake.pendingCount).toBe(0)
+    assert.deepEqual(updates, [7])
+    assert.equal(fake.pendingCount, 0)
 
     fake.fireAll()
-    expect(updates).toEqual([7])
+    assert.deepEqual(updates, [7])
   })
 
   test('flush without a pending value does nothing', () => {
@@ -98,7 +81,7 @@ describe('channel field update scheduler', () => {
     scheduler.schedule(5)
     scheduler.flush()
     scheduler.flush()
-    expect(updates).toEqual([5])
+    assert.deepEqual(updates, [5])
   })
 
   test('preserves a pending value of 0', () => {
@@ -111,6 +94,6 @@ describe('channel field update scheduler', () => {
 
     scheduler.schedule(0)
     scheduler.flush()
-    expect(updates).toEqual([0])
+    assert.deepEqual(updates, [0])
   })
 })

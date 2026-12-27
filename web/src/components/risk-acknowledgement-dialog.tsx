@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -65,7 +47,7 @@ type RiskAcknowledgementDialogProps = {
 }
 
 function getRequiredTextRows(text: string) {
-  return Math.max(1, Math.ceil([...text].length / 42))
+  return Math.max(1, Math.ceil(Array.from(text).length / 42))
 }
 
 export function RiskAcknowledgementDialog({
@@ -247,7 +229,6 @@ export function RiskAcknowledgementDialog({
                   {normalizedRequiredTextParts.map((part, index) =>
                     part.type === 'static' ? (
                       <span
-                        // oxlint-disable-next-line react/no-array-index-key -- Punctuation can repeat in the fixed sentence order.
                         key={`static-${index}`}
                         className='text-muted-foreground bg-background/70 border-border w-fit rounded-md border px-2 py-1.5 font-mono text-sm select-none'
                       >
@@ -255,24 +236,12 @@ export function RiskAcknowledgementDialog({
                       </span>
                     ) : (
                       <Textarea
-                        key={`input-${part.inputIndex}`}
+                        key={`input-${index}`}
                         value={typedTextParts[part.inputIndex ?? 0] ?? ''}
                         onChange={(event) =>
                           handleTextPartChange(
                             part.inputIndex ?? 0,
-                            event.currentTarget.value
-                          )
-                        }
-                        onCompositionEnd={(event) =>
-                          handleTextPartChange(
-                            part.inputIndex ?? 0,
-                            event.currentTarget.value
-                          )
-                        }
-                        onBlur={(event) =>
-                          handleTextPartChange(
-                            part.inputIndex ?? 0,
-                            event.currentTarget.value
+                            event.target.value
                           )
                         }
                         placeholder={
@@ -293,11 +262,7 @@ export function RiskAcknowledgementDialog({
               ) : (
                 <Textarea
                   value={typedText}
-                  onChange={(event) => setTypedText(event.currentTarget.value)}
-                  onCompositionEnd={(event) =>
-                    setTypedText(event.currentTarget.value)
-                  }
-                  onBlur={(event) => setTypedText(event.currentTarget.value)}
+                  onChange={(event) => setTypedText(event.target.value)}
                   placeholder={
                     inputPlaceholder ?? t('Type the confirmation text here')
                   }

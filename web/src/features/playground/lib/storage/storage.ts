@@ -1,23 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
-import { useAuthStore } from '@/stores/auth-store'
-
 import { MESSAGE_STATUS, STORAGE_KEYS } from '../../constants'
 import type { PlaygroundConfig, ParameterEnabled, Message } from '../../types'
 import {
@@ -48,18 +28,7 @@ const MIN_PREFIX_COLLAPSE_LENGTH = 2000
 const MIN_REPEATED_SECTION_COUNT = 3
 const SECTION_HEADING_LINE_PATTERN = /^#{2,6}\s+\d+\.\s+.+$/gm
 
-function getUserStorageKey(key: string): string | null {
-  // Legacy data has no owner; never assign it to the next signed-in account.
-  for (const legacyKey of Object.values(STORAGE_KEYS)) {
-    localStorage.removeItem(legacyKey)
-  }
-  const userId = useAuthStore.getState().auth.user?.id
-  return userId == null ? null : `${key}:${userId}`
-}
-
-function readStoredValue(baseKey: string): unknown | null {
-  const key = getUserStorageKey(baseKey)
-  if (!key) return null
+function readStoredValue(key: string): unknown | null {
   const saved = localStorage.getItem(key)
   if (!saved) return null
 
@@ -67,13 +36,11 @@ function readStoredValue(baseKey: string): unknown | null {
 }
 
 function readStoredMessagesValue(): unknown | null {
-  const key = getUserStorageKey(STORAGE_KEYS.MESSAGES)
-  if (!key) return null
-  const saved = localStorage.getItem(key)
+  const saved = localStorage.getItem(STORAGE_KEYS.MESSAGES)
   if (!saved) return null
 
   if (saved.length > MAX_STORED_MESSAGES_BYTES) {
-    localStorage.removeItem(key)
+    localStorage.removeItem(STORAGE_KEYS.MESSAGES)
     return null
   }
 
@@ -92,9 +59,7 @@ function unwrapStoredValue(value: unknown): unknown {
   return value
 }
 
-function writeStoredValue<T>(baseKey: string, data: T): void {
-  const key = getUserStorageKey(baseKey)
-  if (!key) return
+function writeStoredValue<T>(key: string, data: T): void {
   const payload: StoredEnvelope<T> = {
     version: STORAGE_VERSION,
     data,
@@ -401,14 +366,13 @@ export function saveMessages(messages: Message[]): void {
 }
 
 /**
- * Clear the signed-in user's playground data
+ * Clear all playground data
  */
 export function clearPlaygroundData(): void {
   try {
-    for (const baseKey of Object.values(STORAGE_KEYS)) {
-      const key = getUserStorageKey(baseKey)
-      if (key) localStorage.removeItem(key)
-    }
+    localStorage.removeItem(STORAGE_KEYS.CONFIG)
+    localStorage.removeItem(STORAGE_KEYS.PARAMETER_ENABLED)
+    localStorage.removeItem(STORAGE_KEYS.MESSAGES)
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Failed to clear playground data:', error)

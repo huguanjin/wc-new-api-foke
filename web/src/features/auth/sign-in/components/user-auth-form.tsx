@@ -1,25 +1,9 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Link } from '@tanstack/react-router'
+import axios from 'axios'
 import { Loader2, LogIn, KeyRound } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import type { FocusEvent } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -46,19 +30,18 @@ import { loginFormSchema } from '@/features/auth/constants'
 import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
 import { useTurnstile } from '@/features/auth/hooks/use-turnstile'
 import { beginPasskeyLogin, finishPasskeyLogin } from '@/features/auth/passkey'
-import {
-  requestPasskeyAssertion,
-  rememberPasskeyRPID,
-  type PasskeyDomains,
-} from '@/features/auth/passkey/assertion'
-import { PasskeyDomainSelector } from '@/features/auth/passkey/components/passkey-domain-selector'
 import type { AuthFormProps } from '@/features/auth/types'
+import { useAuthAnimation } from '@/features/auth/context/auth-animation-context'
 import { useStatus } from '@/hooks/use-status'
-import { handleServerError } from '@/lib/handle-server-error'
-import { isPasskeySupported as detectPasskeySupport } from '@/lib/passkey'
-import { AuthOperationError } from '@/lib/secure-verification'
-import { createServerError } from '@/lib/server-error-message'
+import { isAuthBundle } from '@/lib/api'
+import {
+  buildAssertionResult,
+  prepareCredentialRequestOptions,
+  isPasskeySupported as detectPasskeySupport,
+} from '@/lib/passkey'
+import { getServerErrorMessageKey } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 export function UserAuthForm({
   className,
@@ -71,16 +54,14 @@ export function UserAuthForm({
   const [agreedToLegal, setAgreedToLegal] = useState(false)
   const [passkeySupported, setPasskeySupported] = useState(false)
   const [isPasskeyLoading, setIsPasskeyLoading] = useState(false)
-  const [passkeyDomains, setPasskeyDomains] = useState<PasskeyDomains | null>(
-    null
-  )
-  const [passkeyRPID, setPasskeyRPID] = useState<string>()
-  const passkeyOperation = useRef<AbortController | null>(null)
-  useEffect(() => () => passkeyOperation.current?.abort(), [])
   const [isWeChatDialogOpen, setIsWeChatDialogOpen] = useState(false)
   const [isWeChatSubmitting, setIsWeChatSubmitting] = useState(false)
+  const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
   const loginFailedMessage = t('Login failed')
+
+  const authAnimation = useAuthAnimation()
+  const setAuthAnimationState = authAnimation?.setAuthAnimationState
 
   const { status } = useStatus()
   const passkeyLoginEnabled = Boolean(
@@ -90,17 +71,17 @@ export function UserAuthForm({
     (status?.password_login_enabled ??
       status?.data?.password_login_enabled ??
       true) !== false
-  const passwordLoginEncryptionEnabled =
-    (status?.password_login_encryption_enabled ??
-      status?.data?.password_login_encryption_enabled ??
-      false) === true
   const {
     isTurnstileEnabled,
-    turnstileWidgetKey,
-    turnstileProps,
-    consumeTurnstileToken,
+    turnstileSiteKey,
+    turnstileToken,
+    setTurnstileToken,
+    validateTurnstile,
   } = useTurnstile()
-  const { handleLoginResult } = useAuthRedirect()
+  const { handleLoginSuccess, redirectTo2FA } = useAuthRedirect()
+  const setPending2FAFlowToken = useAuthStore(
+    (state) => state.auth.setPending2FAFlowToken
+  )
 
   const hasUserAgreement = Boolean(status?.user_agreement_enabled)
   const hasPrivacyPolicy = Boolean(status?.privacy_policy_enabled)
@@ -135,6 +116,46 @@ export function UserAuthForm({
       .catch(() => setPasskeySupported(false))
   }, [])
 
+  useEffect(() => {
+    return () => {
+      setAuthAnimationState?.({
+        focusedField: null,
+        showPassword: false,
+        passwordLength: 0,
+      })
+    }
+  }, [setAuthAnimationState])
+
+  const handleFieldFocus = (field: 'username' | 'password') => {
+    setAuthAnimationState?.({
+      focusedField: field,
+    })
+  }
+
+  const handleFieldBlur = (event?: FocusEvent<HTMLInputElement>) => {
+    const nextTarget = event?.relatedTarget
+    const formRoot = event?.currentTarget.form
+    if (nextTarget instanceof Node && formRoot?.contains(nextTarget)) {
+      return
+    }
+
+    setAuthAnimationState?.({
+      focusedField: null,
+    })
+  }
+
+  const handlePasswordChange = (value: string) => {
+    setAuthAnimationState?.({
+      passwordLength: value.length,
+    })
+  }
+
+  const handlePasswordVisibilityChange = (visible: boolean) => {
+    setAuthAnimationState?.({
+      showPassword: visible,
+    })
+  }
+
   const form = useForm<z.infer<typeof loginFormSchema>>({
     resolver: zodResolver(loginFormSchema),
     defaultValues: {
@@ -163,8 +184,13 @@ export function UserAuthForm({
       return
     }
 
-    const submittedTurnstileToken = consumeTurnstileToken()
-    if (submittedTurnstileToken === null) return
+    if (!validateTurnstile()) return
+
+    const submittedTurnstileToken = turnstileToken
+    if (isTurnstileEnabled) {
+      setTurnstileToken('')
+      setTurnstileWidgetKey((current) => current + 1)
+    }
 
     setIsLoading(true)
     try {
@@ -172,19 +198,27 @@ export function UserAuthForm({
         username: data.username,
         password: data.password,
         turnstile: submittedTurnstileToken,
-        passwordEncryptionEnabled: passwordLoginEncryptionEnabled,
       })
 
       if (res.success) {
-        form.setValue('password', '')
-        if (await handleLoginResult(res.data, redirectTo)) {
-          toast.success(t('Welcome back!'))
+        if (res.data && 'require_2fa' in res.data && res.data.require_2fa) {
+          if (!res.data.flow_token) {
+            throw new Error(t('Login flow expired. Please sign in again.'))
+          }
+          setPending2FAFlowToken(res.data.flow_token)
+          redirectTo2FA()
+          return
         }
-      } else {
-        handleServerError(createServerError(res, loginFailedMessage))
+
+        if (!isAuthBundle(res.data)) {
+          throw new Error(t('Login failed'))
+        }
+        await handleLoginSuccess(res.data, redirectTo)
+        toast.success(t('Welcome back!'))
       }
     } catch (error: unknown) {
-      handleServerError(AuthOperationError.from(error, loginFailedMessage))
+      if (axios.isAxiosError(error)) return
+      toast.error(error instanceof Error ? error.message : loginFailedMessage)
     } finally {
       setIsLoading(false)
     }
@@ -216,18 +250,17 @@ export function UserAuthForm({
     setIsWeChatSubmitting(true)
     try {
       const res = await wechatLoginByCode(wechatCode)
-      if (res?.success) {
+      if (res?.success && isAuthBundle(res.data)) {
+        await handleLoginSuccess(res.data, redirectTo)
+        toast.success(t('Signed in via WeChat'))
         handleWeChatDialogChange(false)
-        if (await handleLoginResult(res.data, redirectTo)) {
-          toast.success(t('Signed in via WeChat'))
-        }
       } else {
-        handleServerError(createServerError(res, loginFailedMessage))
+        if (getServerErrorMessageKey(res)) return
+        toast.error(res?.message || loginFailedMessage)
       }
     } catch (error: unknown) {
-      handleServerError(
-        new AuthOperationError(loginFailedMessage, undefined, { cause: error })
-      )
+      if (getServerErrorMessageKey(error)) return
+      toast.error(loginFailedMessage)
     } finally {
       setIsWeChatSubmitting(false)
     }
@@ -249,45 +282,58 @@ export function UserAuthForm({
       return
     }
 
-    if (passkeyOperation.current) return
-    const controller = new AbortController()
-    passkeyOperation.current = controller
     setIsPasskeyLoading(true)
     try {
-      const passkey = await requestPasskeyAssertion(
-        (rpID) => beginPasskeyLogin(rpID, controller.signal),
-        controller.signal,
-        { rpID: passkeyRPID, onDomains: setPasskeyDomains }
-      )
-      const finish = await finishPasskeyLogin(
-        passkey.flowToken,
-        passkey.assertion,
-        controller.signal
-      )
-      controller.signal.throwIfAborted()
-      if (!finish.success) {
-        throw createServerError(finish, t('Failed to complete Passkey login'))
+      const begin = await beginPasskeyLogin()
+      if (!begin.success) {
+        if (getServerErrorMessageKey(begin)) return
+        throw new Error(begin.message || t('Failed to start Passkey login'))
       }
 
-      rememberPasskeyRPID(passkey.rpID)
-      if (await handleLoginResult(finish.data, redirectTo)) {
-        toast.success(t('Signed in with Passkey'))
+      const publicKey = prepareCredentialRequestOptions(
+        begin.data?.options ?? begin.data
+      )
+      const flowToken = begin.data?.flow_token
+      if (!flowToken) {
+        throw new Error(t('Login flow expired. Please sign in again.'))
       }
+
+      const credential = (await navigator.credentials.get({
+        publicKey,
+      })) as PublicKeyCredential | null
+
+      if (!credential) {
+        toast.info(t('Passkey login was cancelled'))
+        return
+      }
+
+      const assertion = buildAssertionResult(credential)
+      if (!assertion) {
+        throw new Error(t('Invalid Passkey response'))
+      }
+
+      const finish = await finishPasskeyLogin(flowToken, assertion)
+      if (!finish.success) {
+        if (getServerErrorMessageKey(finish)) return
+        throw new Error(finish.message || t('Failed to complete Passkey login'))
+      }
+
+      if (!isAuthBundle(finish.data)) {
+        throw new Error(t('Missing user data from Passkey login response'))
+      }
+
+      await handleLoginSuccess(finish.data, redirectTo)
+      toast.success(t('Signed in with Passkey'))
     } catch (error: unknown) {
-      if (controller.signal.aborted) return
+      if (getServerErrorMessageKey(error)) return
       if (error instanceof DOMException && error.name === 'NotAllowedError') {
         toast.info(t('Passkey login was cancelled or timed out'))
       } else if (error instanceof Error) {
-        handleServerError(AuthOperationError.from(error))
+        toast.error(error.message)
       } else {
-        handleServerError(
-          AuthOperationError.from(error, t('Passkey login failed'))
-        )
+        toast.error(t('Passkey login failed'))
       }
     } finally {
-      if (passkeyOperation.current === controller) {
-        passkeyOperation.current = null
-      }
       setIsPasskeyLoading(false)
     }
   }
@@ -310,12 +356,6 @@ export function UserAuthForm({
             )}
             {t('Sign in with Passkey')}
           </Button>
-          <PasskeyDomainSelector
-            domains={passkeyDomains}
-            value={passkeyRPID}
-            onChange={setPasskeyRPID}
-            disabled={passkeyButtonDisabled}
-          />
           {!passkeySupported && (
             <p className='text-muted-foreground text-xs'>
               {t('Passkey is not supported on this device.')}
@@ -357,6 +397,11 @@ export function UserAuthForm({
                     <Input
                       placeholder={t('Enter your username or email')}
                       {...field}
+                      onFocus={() => handleFieldFocus('username')}
+                      onBlur={(event) => {
+                        field.onBlur()
+                        handleFieldBlur(event)
+                      }}
                     />
                   </FormControl>
                   <FormMessage />
@@ -375,6 +420,16 @@ export function UserAuthForm({
                     <PasswordInput
                       placeholder={t('Enter password')}
                       {...field}
+                      onFocus={() => handleFieldFocus('password')}
+                      onBlur={(event) => {
+                        field.onBlur()
+                        handleFieldBlur(event)
+                      }}
+                      onChange={(event) => {
+                        field.onChange(event)
+                        handlePasswordChange(event.target.value)
+                      }}
+                      onVisibilityChange={handlePasswordVisibilityChange}
                     />
                   </FormControl>
                   <FormMessage />
@@ -392,7 +447,7 @@ export function UserAuthForm({
             <Button
               type='submit'
               className='mt-2 w-full justify-center gap-2'
-              disabled={isLoading}
+              disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
             >
               {isLoading ? <Loader2 className='animate-spin' /> : <LogIn />}
               {t('Sign in')}
@@ -401,7 +456,12 @@ export function UserAuthForm({
             {/* Turnstile */}
             {isTurnstileEnabled && (
               <div className='mt-2'>
-                <Turnstile key={turnstileWidgetKey} {...turnstileProps} />
+                <Turnstile
+                  key={turnstileWidgetKey}
+                  siteKey={turnstileSiteKey}
+                  onVerify={setTurnstileToken}
+                  onExpire={() => setTurnstileToken('')}
+                />
               </div>
             )}
           </>

@@ -53,7 +53,7 @@ type CustomEvent struct {
 	Event string
 	Id    string
 	Retry uint
-	Data  any
+	Data  interface{}
 }
 
 func encode(writer io.Writer, event CustomEvent) error {
@@ -61,13 +61,10 @@ func encode(writer io.Writer, event CustomEvent) error {
 	return writeData(w, event.Data)
 }
 
-func writeData(w stringWriter, data any) error {
-	if _, err := dataReplacer.WriteString(w, fmt.Sprint(data)); err != nil {
-		return err
-	}
+func writeData(w stringWriter, data interface{}) error {
+	dataReplacer.WriteString(w, fmt.Sprint(data))
 	if strings.HasPrefix(data.(string), "data") {
-		_, err := w.writeString("\n\n")
-		return err
+		w.writeString("\n\n")
 	}
 	return nil
 }

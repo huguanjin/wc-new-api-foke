@@ -36,12 +36,6 @@ func TestSanitizeDBErrorStripsDriverMessage(t *testing.T) {
 			leaked: "secret-value",
 		},
 		{
-			name:   "postgres pooler prepared statement conflict gets remediation hint",
-			err:    &pgconn.PgError{Severity: "FATAL", Code: "08P01", Message: "prepared statement name is already in use: stmt_secret-value"},
-			want:   "postgres error SQLSTATE 08P01: prepared statement conflict with a transaction-pooling proxy (PgBouncer/Neon/Supabase); other clients sharing this database must disable prepared statements, or upgrade PgBouncer to >=1.21 with max_prepared_statements enabled",
-			leaked: "secret-value",
-		},
-		{
 			name:   "clickhouse exception",
 			err:    &proto.Exception{Code: 241, Message: "Memory limit exceeded while processing 'secret-value'"},
 			want:   "clickhouse error 241",
@@ -88,14 +82,9 @@ func TestGormLoggerEndToEndSanitizedOutput(t *testing.T) {
 
 	execQuery := func() string {
 		var buf bytes.Buffer
-		db, err := openDatabase(sqliteDialector{sqlite.Dialector{DSN: ":memory:"}}, true)
+		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: newGormLogger(&buf)})
 		require.NoError(t, err)
-		pool, err := db.DB()
-		require.NoError(t, err)
-		defer pool.Close()
-		db = db.Session(&gorm.Session{Logger: newGormLogger(&buf)})
-		err = db.Exec("SELECT * FROM missing_table WHERE k = ?", "secret-value").Error
-		require.EqualError(t, err, "Database error, please contact the administrator")
+		db.Exec("SELECT * FROM missing_table WHERE k = ?", "secret-value")
 		return buf.String()
 	}
 

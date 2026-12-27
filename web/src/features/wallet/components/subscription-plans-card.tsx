@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { Crown, RefreshCw, Sparkles, Check } from 'lucide-react'
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -57,8 +39,6 @@ import type {
   UserSubscriptionRecord,
 } from '@/features/subscriptions/types'
 import { formatQuota } from '@/lib/format'
-import { handleServerError } from '@/lib/handle-server-error'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import type { PaymentMethod, TopupInfo } from '../types'
@@ -68,6 +48,7 @@ interface SubscriptionPlansCardProps {
   onAvailabilityChange?: (available: boolean) => void
   userQuota?: number
   onPurchaseSuccess?: () => void | Promise<void>
+  embedded?: boolean
 }
 
 function getEpayMethods(payMethods: PaymentMethod[] = []): PaymentMethod[] {
@@ -99,6 +80,7 @@ export function SubscriptionPlansCard({
   onAvailabilityChange,
   userQuota,
   onPurchaseSuccess,
+  embedded = false,
 }: SubscriptionPlansCardProps) {
   const { t } = useTranslation()
 
@@ -128,19 +110,18 @@ export function SubscriptionPlansCard({
 
   const fetchPlans = useCallback(async () => {
     try {
-      const res = requireServerSuccess(await getPublicPlans())
+      const res = await getPublicPlans()
       if (res.success) {
         setPlans(res.data || [])
       }
-    } catch (error) {
-      handleServerError(error)
+    } catch {
       setPlans([])
     }
   }, [])
 
   const fetchSelfSubscription = useCallback(async () => {
     try {
-      const res = requireServerSuccess(await getSelfSubscriptionFull())
+      const res = await getSelfSubscriptionFull()
       if (res.success && res.data) {
         setBillingPreference(
           res.data.billing_preference || 'subscription_first'
@@ -148,8 +129,8 @@ export function SubscriptionPlansCard({
         setActiveSubscriptions(res.data.subscriptions || [])
         setAllSubscriptions(res.data.all_subscriptions || [])
       }
-    } catch (error) {
-      handleServerError(error)
+    } catch {
+      // ignore
     }
   }, [])
 
@@ -181,11 +162,11 @@ export function SubscriptionPlansCard({
         const normalized = res.data?.billing_preference || pref
         setBillingPreference(normalized)
       } else {
-        handleServerError(res, t('Update failed'))
+        toast.error(res.message || t('Update failed'))
         setBillingPreference(previous)
       }
-    } catch (error) {
-      handleServerError(error, t('Request failed'))
+    } catch {
+      toast.error(t('Request failed'))
       setBillingPreference(previous)
     }
   }
@@ -197,6 +178,8 @@ export function SubscriptionPlansCard({
   const isSubPref =
     billingPreference === 'subscription_first' ||
     billingPreference === 'subscription_only'
+  const displayPref =
+    disablePref && isSubPref ? 'wallet_first' : billingPreference
 
   const planPurchaseCountMap = useMemo(() => {
     const map = new Map<number, number>()
@@ -237,37 +220,39 @@ export function SubscriptionPlansCard({
   }
 
   if (loading) {
+    const loadingSkeleton = (
+      <div className='space-y-4'>
+        <Skeleton className='h-20 w-full' />
+        <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3'>
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} className='h-48 w-full' />
+          ))}
+        </div>
+      </div>
+    )
+
+    if (embedded) {
+      return loadingSkeleton
+    }
+
     return (
       <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
         <CardHeader className='border-b p-3 !pb-3 sm:p-5 sm:!pb-5'>
           <Skeleton className='h-6 w-32' />
         </CardHeader>
         <CardContent className='space-y-4 p-3 sm:p-5'>
-          <Skeleton className='h-20 w-full' />
-          <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3'>
-            {['first', 'second', 'third'].map((key) => (
-              <Skeleton key={key} className='h-48 w-full' />
-            ))}
-          </div>
+          {loadingSkeleton}
         </CardContent>
       </Card>
     )
   }
 
-  if (plans.length === 0 && !hasAny) {
+  if (!embedded && plans.length === 0 && !hasAny) {
     return null
   }
 
-  return (
-    <>
-      <TitledCard
-        title={t('Subscription Plans')}
-        description={t('Subscribe to a plan for model access')}
-        icon={<Crown className='h-4 w-4' />}
-        iconTone='warning'
-        disableHoverEffect
-        contentClassName='space-y-4 sm:space-y-5'
-      >
+  const plansContent = (
+    <div className='space-y-4 sm:space-y-5'>
         {/* My subscriptions & billing preference */}
         <div className='rounded-xl border p-3 sm:p-4'>
           <div className='flex flex-wrap items-center justify-between gap-2.5 sm:gap-3'>
@@ -333,12 +318,12 @@ export function SubscriptionPlansCard({
                     label: getBillingPreferenceLabel('wallet_only', t),
                   },
                 ]}
-                value={billingPreference}
+                value={displayPref}
                 onValueChange={(v) => v !== null && handlePreferenceChange(v)}
               >
                 <SelectTrigger className='h-8 flex-1 text-xs sm:w-[140px] sm:flex-none'>
                   <SelectValue>
-                    {getBillingPreferenceLabel(billingPreference, t)}
+                    {getBillingPreferenceLabel(displayPref, t)}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent alignItemWithTrigger={false}>
@@ -382,15 +367,15 @@ export function SubscriptionPlansCard({
 
           {disablePref && isSubPref && (
             <p className='text-muted-foreground mt-2 text-xs'>
-              {billingPreference === 'subscription_only'
-                ? t(
-                    'Preference saved as {{pref}}, but no active subscription. Requests will be rejected.',
-                    { pref: t('Subscription Only') }
-                  )
-                : t(
-                    'Preference saved as {{pref}}, but no active subscription. Wallet will be used automatically.',
-                    { pref: t('Subscription First') }
-                  )}
+              {t(
+                'Preference saved as {{pref}}, but no active subscription. Wallet will be used automatically.',
+                {
+                  pref:
+                    billingPreference === 'subscription_only'
+                      ? t('Subscription Only')
+                      : t('Subscription First'),
+                }
+              )}
             </p>
           )}
 
@@ -632,7 +617,24 @@ export function SubscriptionPlansCard({
             {t('No plans available')}
           </p>
         )}
-      </TitledCard>
+    </div>
+  )
+
+  return (
+    <>
+      {embedded ? (
+        plansContent
+      ) : (
+        <TitledCard
+          title={t('Subscription Plans')}
+          description={t('Subscribe to a plan for model access')}
+          icon={<Crown className='h-4 w-4' />}
+          disableHoverEffect
+          contentClassName='space-y-4 sm:space-y-5'
+        >
+          {plansContent}
+        </TitledCard>
+      )}
 
       <SubscriptionPurchaseDialog
         open={purchaseOpen}

@@ -34,6 +34,13 @@ import { saveAffiliateCode } from '@/features/auth/lib/storage'
 import { GeneralError } from '@/features/errors/general-error'
 import { NotFoundError } from '@/features/errors/not-found-error'
 import { getSetupStatus } from '@/features/setup/api'
+import {
+  hasConfirmedSetupThisSession,
+  isSetupPath,
+  rememberSetupCompleted,
+  shouldEnterSetup,
+} from '@/features/setup/setup-gate'
+import { useSiteAnalytics } from '@/hooks/use-site-analytics'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import {
   bootstrapAuthentication,
@@ -50,6 +57,7 @@ function RootComponent() {
 
   // Load system configuration (logo, system name, etc.) from backend
   useSystemConfig({ autoLoad: true })
+  useSiteAnalytics()
 
   useEffect(() => {
     const aff = new URLSearchParams(window.location.search).get('aff')?.trim()
@@ -107,9 +115,6 @@ function RootComponent() {
   )
 }
 
-// 同一页面会话内避免重复检查；刷新后重新校验当前服务实例。
-let setupStatusChecked = false
-
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient
 }>()({
@@ -121,31 +126,25 @@ export const Route = createRootRouteWithContext<{
     }
 
     const pathname = location?.pathname || ''
-    const needsSetupCheck =
-      !setupStatusChecked && !pathname.startsWith('/setup')
-    const authBootstrap = bootstrapAuthentication()
+    const onSetupRoute = isSetupPath(pathname)
 
-    // 只检查 setup 状态（如果需要）
-    if (needsSetupCheck) {
-      const [status] = await Promise.all([
-        getSetupStatus().catch((error) => {
-          if (import.meta.env.DEV) {
-            // eslint-disable-next-line no-console
-            console.warn('[root.beforeLoad] setup status check failed', error)
-          }
-          return null
-        }),
-        authBootstrap,
-      ])
-
-      if (status?.success && status.data) {
-        if (!status.data.status) {
-          throw redirect({ to: '/setup' })
+    if (!onSetupRoute && !hasConfirmedSetupThisSession()) {
+      const status = await getSetupStatus().catch((error) => {
+        if (import.meta.env.DEV) {
+          // eslint-disable-next-line no-console
+          console.warn('[root.beforeLoad] setup status check failed', error)
         }
-        setupStatusChecked = true
+        return null
+      })
+
+      if (shouldEnterSetup(status)) {
+        throw redirect({ to: '/setup' })
       }
-    } else {
-      await authBootstrap
+      rememberSetupCompleted()
+    }
+
+    if (!onSetupRoute) {
+      await bootstrapAuthentication()
     }
   },
   component: RootComponent,

@@ -3,39 +3,20 @@ package common
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
-	"slices"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 
-	"github.com/MoeForge/moego/ojson"
-	"github.com/MoeForge/moego/regexp"
 	"github.com/QuantumNous/new-api/common"
-	kitreasoning "github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/samber/lo"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 var negativeIndexRegexp = regexp.MustCompile(`\.(-\d+)`)
-
-// Param override rules are re-parsed for every request, so compiled patterns are
-// shared by pattern text instead of being stored on the parsed operations.
-var paramOverrideRegexCache sync.Map // map[string]*regexp.Regexp
-
-func getParamOverrideRegex(pattern string) (*regexp.Regexp, error) {
-	if cached, ok := paramOverrideRegexCache.Load(pattern); ok {
-		return cached.(*regexp.Regexp), nil
-	}
-	compiled, err := regexp.Compile(pattern)
-	if err != nil {
-		return nil, err
-	}
-	actual, _ := paramOverrideRegexCache.LoadOrStore(pattern, compiled)
-	return actual.(*regexp.Regexp), nil
-}
 
 const (
 	paramOverrideContextRequestHeaders = "request_headers"
@@ -71,17 +52,17 @@ type paramOverrideAuditRecorder struct {
 }
 
 type ConditionOperation struct {
-	Path           string `json:"path"`             // JSON路径
-	Mode           string `json:"mode"`             // full, prefix, suffix, contains, regex, gt, gte, lt, lte
-	Value          any    `json:"value"`            // 匹配的值
-	Invert         bool   `json:"invert"`           // 反选功能，true表示取反结果
-	PassMissingKey bool   `json:"pass_missing_key"` // 未获取到json key时的行为
+	Path           string      `json:"path"`             // JSON路径
+	Mode           string      `json:"mode"`             // full, prefix, suffix, contains, gt, gte, lt, lte
+	Value          interface{} `json:"value"`            // 匹配的值
+	Invert         bool        `json:"invert"`           // 反选功能，true表示取反结果
+	PassMissingKey bool        `json:"pass_missing_key"` // 未获取到json key时的行为
 }
 
 type ParamOperation struct {
 	Path       string               `json:"path"`
 	Mode       string               `json:"mode"` // delete, set, move, copy, prepend, append, trim_prefix, trim_suffix, ensure_prefix, ensure_suffix, trim_space, to_lower, to_upper, replace, regex_replace, return_error, prune_objects, set_header, delete_header, copy_header, move_header, pass_headers, sync_fields
-	Value      any                  `json:"value"`
+	Value      interface{}          `json:"value"`
 	KeepOrigin bool                 `json:"keep_origin"`
 	From       string               `json:"from,omitempty"`
 	To         string               `json:"to,omitempty"`
@@ -106,21 +87,6 @@ func (e *ParamOverrideReturnError) Error() string {
 	}
 	return e.Message
 }
-
-// ParamOverrideRequestValueError reports a valid condition that could not be
-// evaluated because the request carried a value of another type than the rule
-// compares against, for example a string temperature in a numeric gt rule.
-// The request triggered it, so callers report a 400 instead of a channel error.
-type ParamOverrideRequestValueError struct {
-	Path string
-	Err  error
-}
-
-func (e *ParamOverrideRequestValueError) Error() string {
-	return fmt.Sprintf("comparison failed for path %s: %v", e.Path, e.Err)
-}
-
-func (e *ParamOverrideRequestValueError) Unwrap() error { return e.Err }
 
 func AsParamOverrideReturnError(err error) (*ParamOverrideReturnError, bool) {
 	if err == nil {
@@ -174,38 +140,37 @@ func NewAPIErrorFromParamOverride(err *ParamOverrideReturnError) *types.NewAPIEr
 	}, statusCode, opts...)
 }
 
-func ApplyParamOverride(jsonData []byte, paramOverride map[string]any, conditionContext map[string]any) ([]byte, error) {
+func ApplyParamOverride(jsonData []byte, paramOverride map[string]interface{}, conditionContext map[string]interface{}) ([]byte, error) {
 	if len(paramOverride) == 0 {
 		return jsonData, nil
 	}
 	auditRecorder := getParamOverrideAuditRecorder(conditionContext)
-	// 新旧两种格式的所有修改都在同一个 Doc 上进行，最后只生成一次输出
-	doc := ojson.NewDoc(jsonData)
 
 	// 尝试断言为操作格式
 	if operations, ok := tryParseOperations(paramOverride); ok {
 		legacyOverride := buildLegacyParamOverride(paramOverride)
+		workingJSON := jsonData
+		var err error
 		if len(legacyOverride) > 0 {
-			if err := applyOperationsLegacy(doc, legacyOverride, auditRecorder); err != nil {
+			workingJSON, err = applyOperationsLegacy(workingJSON, legacyOverride, auditRecorder)
+			if err != nil {
 				return nil, err
 			}
 		}
 
-		return applyOperations(doc, operations, conditionContext)
+		// 使用新方法（基于 []byte，避免整包 string 拷贝）
+		return applyOperations(workingJSON, operations, conditionContext)
 	}
 
 	// 直接使用旧方法
-	if err := applyOperationsLegacy(doc, paramOverride, auditRecorder); err != nil {
-		return nil, err
-	}
-	return doc.Bytes(), nil
+	return applyOperationsLegacy(jsonData, paramOverride, auditRecorder)
 }
 
-func buildLegacyParamOverride(paramOverride map[string]any) map[string]any {
+func buildLegacyParamOverride(paramOverride map[string]interface{}) map[string]interface{} {
 	if len(paramOverride) == 0 {
 		return nil
 	}
-	legacy := make(map[string]any, len(paramOverride))
+	legacy := make(map[string]interface{}, len(paramOverride))
 	for key, value := range paramOverride {
 		if strings.EqualFold(strings.TrimSpace(key), "operations") {
 			continue
@@ -232,7 +197,6 @@ func ApplyParamOverrideWithRelayInfo(jsonData []byte, info *RelayInfo) ([]byte, 
 		return nil, err
 	}
 	syncReasoningEffortAfterParamOverride(info, jsonData, result)
-	markRequestPluginOverrides(info, jsonData, result)
 	syncRuntimeHeaderOverrideFromContext(info, overrideCtx)
 	if info != nil {
 		if recorder != nil {
@@ -248,8 +212,8 @@ func syncReasoningEffortAfterParamOverride(info *RelayInfo, before, after []byte
 	if info == nil {
 		return
 	}
-	_, existedBefore := ReasoningEffortFromJSON(info.GetFinalRequestRelayFormat(), before)
-	effort, existsAfter := ReasoningEffortFromJSON(info.GetFinalRequestRelayFormat(), after)
+	_, existedBefore := extractReasoningEffortFromJSON(info.GetFinalRequestRelayFormat(), before)
+	effort, existsAfter := extractReasoningEffortFromJSON(info.GetFinalRequestRelayFormat(), after)
 	if existsAfter {
 		info.SetReasoningEffort(effort)
 		return
@@ -259,82 +223,29 @@ func syncReasoningEffortAfterParamOverride(info *RelayInfo, before, after []byte
 	}
 }
 
-// ReasoningEffortFromJSON reads the reasoning effort a JSON body of format
-// sets, and whether the body holds a reasoning control at all.
-func ReasoningEffortFromJSON(format types.RelayFormat, data []byte) (string, bool) {
+func extractReasoningEffortFromJSON(format types.RelayFormat, data []byte) (string, bool) {
+	var paths []string
 	switch format {
 	case types.RelayFormatOpenAI:
-		if effort, exists := firstStringValue(data, "reasoning_effort"); exists && effort != "" {
-			return effort, true
-		}
-		if enabled := ojson.GetBytes(data, "reasoning.enabled"); enabled.Exists() {
-			if enabled.Type != ojson.True && enabled.Type != ojson.False {
-				return "", true
-			}
-			if !enabled.Bool() {
-				return string(kitreasoning.EffortNone), true
-			}
-			if effort, exists := firstStringValue(data, "reasoning.effort"); exists && effort != "" {
-				return effort, true
-			}
-			if budget := ojson.GetBytes(data, "reasoning.max_tokens"); budget.Exists() {
-				return reasoningEffortFromBudgetValue(budget)
-			}
-			return string(kitreasoning.EffortHigh), true
-		}
-		if effort, exists := firstStringValue(data, "reasoning.effort"); exists && effort != "" {
-			return effort, true
-		}
-		if budget := ojson.GetBytes(data, "reasoning.max_tokens"); budget.Exists() {
-			return reasoningEffortFromBudgetValue(budget)
-		}
-		return "", false
+		paths = []string{"reasoning_effort", "reasoning.effort"}
 	case types.RelayFormatOpenAIResponses:
-		return firstStringValue(data, "reasoning.effort")
+		paths = []string{"reasoning.effort"}
 	case types.RelayFormatClaude:
-		if effort, exists := firstStringValue(data, "output_config.effort"); exists && effort != "" {
-			return effort, true
-		}
-		thinkingType, hasThinkingType := firstStringValue(data, "thinking.type")
-		if thinkingType == "disabled" {
-			return string(kitreasoning.EffortNone), true
-		}
-		if budget := ojson.GetBytes(data, "thinking.budget_tokens"); budget.Exists() {
-			return reasoningEffortFromBudgetValue(budget)
-		}
-		if thinkingType == "enabled" || thinkingType == "adaptive" {
-			return string(kitreasoning.EffortHigh), true
-		}
-		return "", hasThinkingType
+		paths = []string{"output_config.effort"}
 	case types.RelayFormatGemini:
-		level, hasLevel := firstStringValue(data,
+		paths = []string{
 			"generationConfig.thinkingConfig.thinkingLevel",
 			"generation_config.thinking_config.thinking_level",
-		)
-		if level != "" {
-			return level, true
 		}
-		for _, path := range []string{
-			"generationConfig.thinkingConfig.thinkingBudget",
-			"generation_config.thinking_config.thinking_budget",
-		} {
-			if budget := ojson.GetBytes(data, path); budget.Exists() {
-				return reasoningEffortFromBudgetValue(budget)
-			}
-		}
-		return "", hasLevel
 	default:
 		return "", false
 	}
-}
-
-func firstStringValue(data []byte, paths ...string) (string, bool) {
 	for _, path := range paths {
-		value := ojson.GetBytes(data, path)
+		value := gjson.GetBytes(data, path)
 		if !value.Exists() {
 			continue
 		}
-		if value.Type != ojson.String {
+		if value.Type != gjson.String {
 			return "", true
 		}
 		return strings.TrimSpace(value.String()), true
@@ -342,26 +253,7 @@ func firstStringValue(data []byte, paths ...string) (string, bool) {
 	return "", false
 }
 
-func reasoningEffortFromBudgetValue(value ojson.Result) (string, bool) {
-	if value.Type != ojson.Number {
-		return "", true
-	}
-	budget := value.Float()
-	switch {
-	case budget == 0:
-		return string(kitreasoning.EffortNone), true
-	case budget < 0:
-		return string(kitreasoning.EffortHigh), true
-	case budget <= 1024:
-		return string(kitreasoning.EffortLow), true
-	case budget <= 8192:
-		return string(kitreasoning.EffortMedium), true
-	default:
-		return string(kitreasoning.EffortHigh), true
-	}
-}
-
-func shouldEnableParamOverrideAudit(paramOverride map[string]any) bool {
+func shouldEnableParamOverrideAudit(paramOverride map[string]interface{}) bool {
 	if common.DebugEnabled {
 		return true
 	}
@@ -391,7 +283,7 @@ func shouldEnableParamOverrideAudit(paramOverride map[string]any) bool {
 	return false
 }
 
-func getParamOverrideAuditRecorder(context map[string]any) *paramOverrideAuditRecorder {
+func getParamOverrideAuditRecorder(context map[string]interface{}) *paramOverrideAuditRecorder {
 	if context == nil {
 		return nil
 	}
@@ -399,7 +291,7 @@ func getParamOverrideAuditRecorder(context map[string]any) *paramOverrideAuditRe
 	return recorder
 }
 
-func (r *paramOverrideAuditRecorder) recordOperation(mode, path, from, to string, value any) {
+func (r *paramOverrideAuditRecorder) recordOperation(mode, path, from, to string, value interface{}) {
 	if r == nil {
 		return
 	}
@@ -433,10 +325,15 @@ func shouldAuditOperation(mode, path, from, to string) bool {
 	if common.DebugEnabled {
 		return true
 	}
-	return slices.ContainsFunc([]string{path, from, to}, shouldAuditParamPath)
+	for _, candidate := range []string{path, from, to} {
+		if shouldAuditParamPath(candidate) {
+			return true
+		}
+	}
+	return false
 }
 
-func formatParamOverrideAuditValue(value any) string {
+func formatParamOverrideAuditValue(value interface{}) string {
 	switch typed := value.(type) {
 	case nil:
 		return "<empty>"
@@ -447,7 +344,7 @@ func formatParamOverrideAuditValue(value any) string {
 	}
 }
 
-func buildParamOverrideAuditLine(mode, path, from, to string, value any) string {
+func buildParamOverrideAuditLine(mode, path, from, to string, value interface{}) string {
 	mode = strings.TrimSpace(mode)
 	path = strings.TrimSpace(path)
 	from = strings.TrimSpace(from)
@@ -535,25 +432,25 @@ func buildParamOverrideAuditLine(mode, path, from, to string, value any) string 
 	}
 }
 
-func getParamOverrideMap(info *RelayInfo) map[string]any {
+func getParamOverrideMap(info *RelayInfo) map[string]interface{} {
 	if info == nil || info.ChannelMeta == nil {
 		return nil
 	}
 	return info.ChannelMeta.ParamOverride
 }
 
-func getHeaderOverrideMap(info *RelayInfo) map[string]any {
+func getHeaderOverrideMap(info *RelayInfo) map[string]interface{} {
 	if info == nil || info.ChannelMeta == nil {
 		return nil
 	}
 	return info.ChannelMeta.HeadersOverride
 }
 
-func sanitizeHeaderOverrideMap(source map[string]any) map[string]any {
+func sanitizeHeaderOverrideMap(source map[string]interface{}) map[string]interface{} {
 	if len(source) == 0 {
-		return map[string]any{}
+		return map[string]interface{}{}
 	}
-	target := make(map[string]any, len(source))
+	target := make(map[string]interface{}, len(source))
 	for key, value := range source {
 		normalizedKey := normalizeHeaderContextKey(key)
 		if normalizedKey == "" {
@@ -582,9 +479,9 @@ func isHeaderPassthroughRuleKeyForOverride(key string) bool {
 	return strings.HasPrefix(key, "re:") || strings.HasPrefix(key, "regex:")
 }
 
-func GetEffectiveHeaderOverride(info *RelayInfo) map[string]any {
+func GetEffectiveHeaderOverride(info *RelayInfo) map[string]interface{} {
 	if info == nil {
-		return map[string]any{}
+		return map[string]interface{}{}
 	}
 	if info.UseRuntimeHeadersOverride {
 		return sanitizeHeaderOverrideMap(info.RuntimeHeadersOverride)
@@ -592,25 +489,25 @@ func GetEffectiveHeaderOverride(info *RelayInfo) map[string]any {
 	return sanitizeHeaderOverrideMap(getHeaderOverrideMap(info))
 }
 
-func tryParseOperations(paramOverride map[string]any) ([]ParamOperation, bool) {
+func tryParseOperations(paramOverride map[string]interface{}) ([]ParamOperation, bool) {
 	// 检查是否包含 "operations" 字段
 	opsValue, exists := paramOverride["operations"]
 	if !exists {
 		return nil, false
 	}
 
-	var opMaps []map[string]any
+	var opMaps []map[string]interface{}
 	switch ops := opsValue.(type) {
-	case []any:
-		opMaps = make([]map[string]any, 0, len(ops))
+	case []interface{}:
+		opMaps = make([]map[string]interface{}, 0, len(ops))
 		for _, op := range ops {
-			opMap, ok := op.(map[string]any)
+			opMap, ok := op.(map[string]interface{})
 			if !ok {
 				return nil, false
 			}
 			opMaps = append(opMaps, opMap)
 		}
-	case []map[string]any:
+	case []map[string]interface{}:
 		opMaps = ops
 	default:
 		return nil, false
@@ -663,13 +560,13 @@ func tryParseOperations(paramOverride map[string]any) ([]ParamOperation, bool) {
 	return operations, true
 }
 
-func checkConditions(doc *ojson.Doc, contextJSON string, conditions []ConditionOperation, logic string) (bool, error) {
+func checkConditions(data []byte, contextJSON string, conditions []ConditionOperation, logic string) (bool, error) {
 	if len(conditions) == 0 {
 		return true, nil // 没有条件，直接通过
 	}
 	results := make([]bool, len(conditions))
-	for i := range conditions {
-		result, err := checkSingleCondition(doc, contextJSON, &conditions[i])
+	for i, condition := range conditions {
+		result, err := checkSingleCondition(data, contextJSON, condition)
 		if err != nil {
 			return false, err
 		}
@@ -682,12 +579,12 @@ func checkConditions(doc *ojson.Doc, contextJSON string, conditions []ConditionO
 	return lo.SomeBy(results, func(item bool) bool { return item }), nil
 }
 
-func checkSingleCondition(doc *ojson.Doc, contextJSON string, condition *ConditionOperation) (bool, error) {
+func checkSingleCondition(data []byte, contextJSON string, condition ConditionOperation) (bool, error) {
 	// 处理负数索引
-	path := processNegativeIndex(doc, condition.Path)
-	value := doc.Get(path)
+	path := processNegativeIndex(data, condition.Path)
+	value := gjson.GetBytes(data, path)
 	if !value.Exists() && contextJSON != "" {
-		value = ojson.Get(contextJSON, condition.Path)
+		value = gjson.Get(contextJSON, condition.Path)
 	}
 	if !value.Exists() {
 		if condition.PassMissingKey {
@@ -696,20 +593,15 @@ func checkSingleCondition(doc *ojson.Doc, contextJSON string, condition *Conditi
 		return false, nil
 	}
 
-	// 利用ojson的类型解析
+	// 利用gjson的类型解析
 	targetBytes, err := common.Marshal(condition.Value)
 	if err != nil {
 		return false, fmt.Errorf("failed to marshal condition value: %v", err)
 	}
-	targetValue := ojson.ParseBytes(targetBytes)
+	targetValue := gjson.ParseBytes(targetBytes)
 
-	result, err := condition.compareGjsonValues(value, targetValue)
+	result, err := compareGjsonValues(value, targetValue, strings.ToLower(condition.Mode))
 	if err != nil {
-		var valueErr *ParamOverrideRequestValueError
-		if errors.As(err, &valueErr) {
-			valueErr.Path = condition.Path
-			return false, valueErr
-		}
 		return false, fmt.Errorf("comparison failed for path %s: %v", condition.Path, err)
 	}
 
@@ -719,7 +611,7 @@ func checkSingleCondition(doc *ojson.Doc, contextJSON string, condition *Conditi
 	return result, nil
 }
 
-func processNegativeIndex(doc *ojson.Doc, path string) string {
+func processNegativeIndex(data []byte, path string) string {
 	matches := negativeIndexRegexp.FindAllStringSubmatch(path, -1)
 
 	if len(matches) == 0 {
@@ -736,7 +628,7 @@ func processNegativeIndex(doc *ojson.Doc, path string) string {
 			arrayPath = arrayPath[:len(arrayPath)-1]
 		}
 
-		array := doc.Get(arrayPath)
+		array := gjson.GetBytes(data, arrayPath)
 		if array.IsArray() {
 			length := len(array.Array())
 			actualIndex := length + index
@@ -749,9 +641,8 @@ func processNegativeIndex(doc *ojson.Doc, path string) string {
 	return result
 }
 
-// compareGjsonValues 直接比较两个ojson.Result，支持所有比较模式
-func (condition *ConditionOperation) compareGjsonValues(jsonValue, targetValue ojson.Result) (bool, error) {
-	mode := strings.ToLower(condition.Mode)
+// compareGjsonValues 直接比较两个gjson.Result，支持所有比较模式
+func compareGjsonValues(jsonValue, targetValue gjson.Result, mode string) (bool, error) {
 	switch mode {
 	case "full":
 		return compareEqual(jsonValue, targetValue)
@@ -761,15 +652,6 @@ func (condition *ConditionOperation) compareGjsonValues(jsonValue, targetValue o
 		return strings.HasSuffix(jsonValue.String(), targetValue.String()), nil
 	case "contains":
 		return strings.Contains(jsonValue.String(), targetValue.String()), nil
-	case "regex":
-		if targetValue.Type != ojson.String {
-			return false, fmt.Errorf("regex pattern must be a string")
-		}
-		re, err := getParamOverrideRegex(targetValue.String())
-		if err != nil {
-			return false, fmt.Errorf("invalid regex pattern: %w", err)
-		}
-		return re.MatchString(jsonValue.String()), nil
 	case "gt":
 		return compareNumeric(jsonValue, targetValue, "gt")
 	case "gte":
@@ -783,43 +665,39 @@ func (condition *ConditionOperation) compareGjsonValues(jsonValue, targetValue o
 	}
 }
 
-func compareEqual(jsonValue, targetValue ojson.Result) (bool, error) {
+func compareEqual(jsonValue, targetValue gjson.Result) (bool, error) {
 	// 对null值特殊处理：两个都是null返回true，一个是null另一个不是返回false
-	if jsonValue.Type == ojson.Null || targetValue.Type == ojson.Null {
-		return jsonValue.Type == ojson.Null && targetValue.Type == ojson.Null, nil
+	if jsonValue.Type == gjson.Null || targetValue.Type == gjson.Null {
+		return jsonValue.Type == gjson.Null && targetValue.Type == gjson.Null, nil
 	}
 
 	// 对布尔值特殊处理
-	if (jsonValue.Type == ojson.True || jsonValue.Type == ojson.False) &&
-		(targetValue.Type == ojson.True || targetValue.Type == ojson.False) {
+	if (jsonValue.Type == gjson.True || jsonValue.Type == gjson.False) &&
+		(targetValue.Type == gjson.True || targetValue.Type == gjson.False) {
 		return jsonValue.Bool() == targetValue.Bool(), nil
 	}
 
 	// 如果类型不同，报错
 	if jsonValue.Type != targetValue.Type {
-		return false, &ParamOverrideRequestValueError{Err: fmt.Errorf("compare for different types, got %v and %v", jsonValue.Type, targetValue.Type)}
+		return false, fmt.Errorf("compare for different types, got %v and %v", jsonValue.Type, targetValue.Type)
 	}
 
 	switch jsonValue.Type {
-	case ojson.True, ojson.False:
+	case gjson.True, gjson.False:
 		return jsonValue.Bool() == targetValue.Bool(), nil
-	case ojson.Number:
+	case gjson.Number:
 		return jsonValue.Num == targetValue.Num, nil
-	case ojson.String:
+	case gjson.String:
 		return jsonValue.String() == targetValue.String(), nil
 	default:
 		return jsonValue.String() == targetValue.String(), nil
 	}
 }
 
-func compareNumeric(jsonValue, targetValue ojson.Result, operator string) (bool, error) {
-	// 只有数字类型才支持数值比较。规则值不是数字是配置错误，
-	// 请求值不是数字是请求错误。
-	if targetValue.Type != ojson.Number {
+func compareNumeric(jsonValue, targetValue gjson.Result, operator string) (bool, error) {
+	// 只有数字类型才支持数值比较
+	if jsonValue.Type != gjson.Number || targetValue.Type != gjson.Number {
 		return false, fmt.Errorf("numeric comparison requires both values to be numbers, got %v and %v", jsonValue.Type, targetValue.Type)
-	}
-	if jsonValue.Type != ojson.Number {
-		return false, &ParamOverrideRequestValueError{Err: fmt.Errorf("numeric comparison requires both values to be numbers, got %v and %v", jsonValue.Type, targetValue.Type)}
 	}
 
 	jsonNum := jsonValue.Num
@@ -844,25 +722,33 @@ func compareNumeric(jsonValue, targetValue ojson.Result, operator string) (bool,
 // 旧实现把整个 jsonData unmarshal 成 map[string]interface{} 再 marshal 回来，
 // 对包含大 base64 字段（如 Gemini inlineData.data）的请求会放大数倍内存
 // （interface 装箱、map bucket、再次 marshal）。
-// 这里改成在 ojson.Doc 上按顶层 key 逐个写入，
+// 这里改成在 []byte 上直接调用 sjson.SetBytes，按顶层 key 逐个写入，
 // 不再把 payload 解码到 map[string]interface{}。
 //
 // 语义保持：每个 paramOverride 顶层 key 视为字面 key（不解析点号路径），
 // 与旧的 reqMap[key] = value 一致。包含 `.` `*` `?` `\` 的 key 会被转义，
-// 防止被 ojson 当作嵌套路径或通配符。
-func applyOperationsLegacy(doc *ojson.Doc, paramOverride map[string]any, auditRecorder *paramOverrideAuditRecorder) error {
+// 防止被 sjson 当作嵌套路径或通配符。
+func applyOperationsLegacy(jsonData []byte, paramOverride map[string]interface{}, auditRecorder *paramOverrideAuditRecorder) ([]byte, error) {
+	if len(paramOverride) == 0 {
+		return jsonData, nil
+	}
+
+	result := jsonData
 	for key, value := range paramOverride {
 		escaped := escapeSjsonLiteralKey(key)
-		if err := doc.Set(escaped, value); err != nil {
-			return err
+		next, err := sjson.SetBytes(result, escaped, value)
+		if err != nil {
+			return nil, err
 		}
+		result = next
 		auditRecorder.recordOperation("set", key, "", "", value)
 	}
-	return nil
+
+	return result, nil
 }
 
-// escapeSjsonLiteralKey 把可能被 ojson 误判为路径或通配符的字符转义，
-// 用于把字面 key 安全地传给 ojson.Doc.Set。
+// escapeSjsonLiteralKey 把可能被 sjson 误判为路径或通配符的字符转义，
+// 用于把字面 key 安全地传给 sjson.SetBytes / sjson.DeleteBytes。
 func escapeSjsonLiteralKey(key string) string {
 	if !strings.ContainsAny(key, ".*?\\") {
 		return key
@@ -880,16 +766,14 @@ func escapeSjsonLiteralKey(key string) string {
 	return sb.String()
 }
 
-// applyOperations 在同一个 ojson.Doc 上依次应用所有 param override 操作，
-// 返回最终的请求体。
+// applyOperations 在 []byte 上原地应用所有 param override 操作。
 //
-// 旧实现每个操作都调用一次 sjson.SetBytes，每次都要复制整个请求体，
-// 对大 base64 payload（如 Gemini inlineData.data）来说操作越多拷贝越多。
-// ojson.Doc 只拆开编辑经过的对象和数组，其余部分仍是输入的切片；
-// 条件、负数索引、keep_origin 等读取都通过 doc.Get 读当前文档，
-// 最后由 doc.Bytes() 一次性生成输出。doc.Get 的结果可能指向输入，
-// 不能在本次调用之外保留。
-func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionContext map[string]any) ([]byte, error) {
+// 旧实现走 string-based gjson/sjson，在 ApplyParamOverride 入口会做
+// string(jsonData) 与最终 []byte(result) 各一次整包拷贝，对大 base64
+// payload 来说每次重试都额外多花 2 倍 body 体积的临时内存。
+// 这里改成全程在 []byte 上工作，sjson.SetBytes / gjson.GetBytes 都是
+// 直接读写 []byte，每个操作只会产生一份新 buffer。
+func applyOperations(jsonData []byte, operations []ParamOperation, conditionContext map[string]interface{}) ([]byte, error) {
 	context := ensureContextMap(conditionContext)
 	auditRecorder := getParamOverrideAuditRecorder(context)
 	contextJSON, err := marshalContextJSON(context)
@@ -897,9 +781,10 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 		return nil, fmt.Errorf("failed to marshal condition context: %v", err)
 	}
 
+	result := jsonData
 	for _, op := range operations {
 		// 检查条件是否满足
-		ok, err := checkConditions(doc, contextJSON, op.Conditions, op.Logic)
+		ok, err := checkConditions(result, contextJSON, op.Conditions, op.Logic)
 		if err != nil {
 			return nil, err
 		}
@@ -907,10 +792,10 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			continue // 条件不满足，跳过当前操作
 		}
 		// 处理路径中的负数索引
-		opPath := processNegativeIndex(doc, op.Path)
+		opPath := processNegativeIndex(result, op.Path)
 		var opPaths []string
 		if isPathBasedOperation(op.Mode) {
-			opPaths, err = resolveOperationPaths(doc, opPath)
+			opPaths, err = resolveOperationPaths(result, opPath)
 			if err != nil {
 				return nil, err
 			}
@@ -922,7 +807,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 		switch op.Mode {
 		case "delete":
 			for _, path := range opPaths {
-				err = deleteValue(doc, path)
+				result, err = deleteValue(result, path)
 				if err != nil {
 					break
 				}
@@ -930,19 +815,19 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			}
 		case "set":
 			for _, path := range opPaths {
-				if op.KeepOrigin && doc.Get(path).Exists() {
+				if op.KeepOrigin && gjson.GetBytes(result, path).Exists() {
 					continue
 				}
-				err = doc.Set(path, op.Value)
+				result, err = sjson.SetBytes(result, path, op.Value)
 				if err != nil {
 					break
 				}
 				auditRecorder.recordOperation("set", path, "", "", op.Value)
 			}
 		case "move":
-			opFrom := processNegativeIndex(doc, op.From)
-			opTo := processNegativeIndex(doc, op.To)
-			err = moveValue(doc, opFrom, opTo)
+			opFrom := processNegativeIndex(result, op.From)
+			opTo := processNegativeIndex(result, op.To)
+			result, err = moveValue(result, opFrom, opTo)
 			if err == nil {
 				auditRecorder.recordOperation("move", "", opFrom, opTo, nil)
 			}
@@ -950,15 +835,15 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			if op.From == "" || op.To == "" {
 				return nil, fmt.Errorf("copy from/to is required")
 			}
-			opFrom := processNegativeIndex(doc, op.From)
-			opTo := processNegativeIndex(doc, op.To)
-			err = copyValue(doc, opFrom, opTo)
+			opFrom := processNegativeIndex(result, op.From)
+			opTo := processNegativeIndex(result, op.To)
+			result, err = copyValue(result, opFrom, opTo)
 			if err == nil {
 				auditRecorder.recordOperation("copy", "", opFrom, opTo, nil)
 			}
 		case "prepend":
 			for _, path := range opPaths {
-				err = modifyValue(doc, path, op.Value, op.KeepOrigin, true)
+				result, err = modifyValue(result, path, op.Value, op.KeepOrigin, true)
 				if err != nil {
 					break
 				}
@@ -966,7 +851,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			}
 		case "append":
 			for _, path := range opPaths {
-				err = modifyValue(doc, path, op.Value, op.KeepOrigin, false)
+				result, err = modifyValue(result, path, op.Value, op.KeepOrigin, false)
 				if err != nil {
 					break
 				}
@@ -974,7 +859,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			}
 		case "trim_prefix":
 			for _, path := range opPaths {
-				err = trimStringValue(doc, path, op.Value, true)
+				result, err = trimStringValue(result, path, op.Value, true)
 				if err != nil {
 					break
 				}
@@ -982,7 +867,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			}
 		case "trim_suffix":
 			for _, path := range opPaths {
-				err = trimStringValue(doc, path, op.Value, false)
+				result, err = trimStringValue(result, path, op.Value, false)
 				if err != nil {
 					break
 				}
@@ -990,7 +875,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			}
 		case "ensure_prefix":
 			for _, path := range opPaths {
-				err = ensureStringAffix(doc, path, op.Value, true)
+				result, err = ensureStringAffix(result, path, op.Value, true)
 				if err != nil {
 					break
 				}
@@ -998,7 +883,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			}
 		case "ensure_suffix":
 			for _, path := range opPaths {
-				err = ensureStringAffix(doc, path, op.Value, false)
+				result, err = ensureStringAffix(result, path, op.Value, false)
 				if err != nil {
 					break
 				}
@@ -1006,7 +891,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			}
 		case "trim_space":
 			for _, path := range opPaths {
-				err = transformStringValue(doc, path, strings.TrimSpace)
+				result, err = transformStringValue(result, path, strings.TrimSpace)
 				if err != nil {
 					break
 				}
@@ -1014,7 +899,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			}
 		case "to_lower":
 			for _, path := range opPaths {
-				err = transformStringValue(doc, path, strings.ToLower)
+				result, err = transformStringValue(result, path, strings.ToLower)
 				if err != nil {
 					break
 				}
@@ -1022,7 +907,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			}
 		case "to_upper":
 			for _, path := range opPaths {
-				err = transformStringValue(doc, path, strings.ToUpper)
+				result, err = transformStringValue(result, path, strings.ToUpper)
 				if err != nil {
 					break
 				}
@@ -1030,7 +915,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			}
 		case "replace":
 			for _, path := range opPaths {
-				err = replaceStringValue(doc, path, op.From, op.To)
+				result, err = replaceStringValue(result, path, op.From, op.To)
 				if err != nil {
 					break
 				}
@@ -1038,7 +923,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			}
 		case "regex_replace":
 			for _, path := range opPaths {
-				err = regexReplaceStringValue(doc, path, op.From, op.To)
+				result, err = regexReplaceStringValue(result, path, op.From, op.To)
 				if err != nil {
 					break
 				}
@@ -1053,7 +938,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			return nil, returnErr
 		case "prune_objects":
 			for _, path := range opPaths {
-				err = pruneObjects(doc, path, contextJSON, op.Value)
+				result, err = pruneObjects(result, path, contextJSON, op.Value)
 				if err != nil {
 					break
 				}
@@ -1123,7 +1008,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				contextJSON, err = marshalContextJSON(context)
 			}
 		case "sync_fields":
-			err = syncFieldsBetweenTargets(doc, context, op.From, op.To)
+			result, err = syncFieldsBetweenTargets(result, context, op.From, op.To)
 			if err == nil {
 				auditRecorder.recordOperation("sync_fields", "", op.From, op.To, nil)
 				contextJSON, err = marshalContextJSON(context)
@@ -1135,10 +1020,10 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			return nil, fmt.Errorf("operation %s failed: %w", op.Mode, err)
 		}
 	}
-	return doc.Bytes(), nil
+	return result, nil
 }
 
-func parseParamOverrideReturnError(value any) (*ParamOverrideReturnError, error) {
+func parseParamOverrideReturnError(value interface{}) (*ParamOverrideReturnError, error) {
 	result := &ParamOverrideReturnError{
 		StatusCode: http.StatusBadRequest,
 		Code:       string(types.ErrorCodeInvalidRequest),
@@ -1151,7 +1036,7 @@ func parseParamOverrideReturnError(value any) (*ParamOverrideReturnError, error)
 		return nil, fmt.Errorf("return_error value is required")
 	case string:
 		result.Message = strings.TrimSpace(raw)
-	case map[string]any:
+	case map[string]interface{}:
 		if message, ok := raw["message"].(string); ok {
 			result.Message = strings.TrimSpace(message)
 		}
@@ -1204,7 +1089,7 @@ func parseParamOverrideReturnError(value any) (*ParamOverrideReturnError, error)
 	return result, nil
 }
 
-func parseOverrideInt(v any) (int, bool) {
+func parseOverrideInt(v interface{}) (int, bool) {
 	switch value := v.(type) {
 	case int:
 		return value, true
@@ -1218,14 +1103,14 @@ func parseOverrideInt(v any) (int, bool) {
 	}
 }
 
-func ensureContextMap(conditionContext map[string]any) map[string]any {
+func ensureContextMap(conditionContext map[string]interface{}) map[string]interface{} {
 	if conditionContext != nil {
 		return conditionContext
 	}
-	return make(map[string]any)
+	return make(map[string]interface{})
 }
 
-func marshalContextJSON(context map[string]any) (string, error) {
+func marshalContextJSON(context map[string]interface{}) (string, error) {
 	if context == nil || len(context) == 0 {
 		return "", nil
 	}
@@ -1236,7 +1121,7 @@ func marshalContextJSON(context map[string]any) (string, error) {
 	return string(ctxBytes), nil
 }
 
-func setHeaderOverrideInContext(context map[string]any, headerName string, value any, keepOrigin bool) error {
+func setHeaderOverrideInContext(context map[string]interface{}, headerName string, value interface{}, keepOrigin bool) error {
 	headerName = normalizeHeaderContextKey(headerName)
 	if headerName == "" {
 		return fmt.Errorf("header name is required")
@@ -1265,16 +1150,16 @@ func setHeaderOverrideInContext(context map[string]any, headerName string, value
 	return nil
 }
 
-func resolveHeaderOverrideValue(context map[string]any, headerName string, value any) (string, bool, error) {
+func resolveHeaderOverrideValue(context map[string]interface{}, headerName string, value interface{}) (string, bool, error) {
 	if value == nil {
 		return "", false, fmt.Errorf("header value is required")
 	}
 
-	if mapping, ok := value.(map[string]any); ok {
+	if mapping, ok := value.(map[string]interface{}); ok {
 		return resolveHeaderOverrideValueByMapping(context, headerName, mapping)
 	}
 	if mapping, ok := value.(map[string]string); ok {
-		converted := make(map[string]any, len(mapping))
+		converted := make(map[string]interface{}, len(mapping))
 		for key, item := range mapping {
 			converted[key] = item
 		}
@@ -1288,7 +1173,7 @@ func resolveHeaderOverrideValue(context map[string]any, headerName string, value
 	return headerValue, true, nil
 }
 
-func resolveHeaderOverrideValueByMapping(context map[string]any, headerName string, mapping map[string]any) (string, bool, error) {
+func resolveHeaderOverrideValueByMapping(context map[string]interface{}, headerName string, mapping map[string]interface{}) (string, bool, error) {
 	if len(mapping) == 0 {
 		return "", false, fmt.Errorf("header value mapping cannot be empty")
 	}
@@ -1335,7 +1220,7 @@ func resolveHeaderOverrideValueByMapping(context map[string]any, headerName stri
 	return strings.Join(resultTokens, ","), true, nil
 }
 
-func parseHeaderAppendTokens(mapping map[string]any) ([]string, error) {
+func parseHeaderAppendTokens(mapping map[string]interface{}) ([]string, error) {
 	appendRaw, ok := mapping["$append"]
 	if !ok {
 		return nil, nil
@@ -1343,7 +1228,7 @@ func parseHeaderAppendTokens(mapping map[string]any) ([]string, error) {
 	return parseHeaderReplacementTokens(appendRaw)
 }
 
-func parseHeaderKeepOnlyDeclared(mapping map[string]any) bool {
+func parseHeaderKeepOnlyDeclared(mapping map[string]interface{}) bool {
 	keepOnlyDeclaredRaw, ok := mapping["$keep_only_declared"]
 	if !ok {
 		return false
@@ -1355,7 +1240,7 @@ func parseHeaderKeepOnlyDeclared(mapping map[string]any) bool {
 	return keepOnlyDeclared
 }
 
-func parseHeaderReplacementTokens(value any) ([]string, error) {
+func parseHeaderReplacementTokens(value interface{}) ([]string, error) {
 	switch raw := value.(type) {
 	case nil:
 		return nil, nil
@@ -1367,7 +1252,7 @@ func parseHeaderReplacementTokens(value any) ([]string, error) {
 			tokens = append(tokens, splitHeaderListValue(item)...)
 		}
 		return lo.Uniq(tokens), nil
-	case []any:
+	case []interface{}:
 		tokens := make([]string, 0, len(raw))
 		for _, item := range raw {
 			itemTokens, err := parseHeaderReplacementTokens(item)
@@ -1377,7 +1262,7 @@ func parseHeaderReplacementTokens(value any) ([]string, error) {
 			tokens = append(tokens, itemTokens...)
 		}
 		return lo.Uniq(tokens), nil
-	case map[string]any, map[string]string:
+	case map[string]interface{}, map[string]string:
 		return nil, fmt.Errorf("header replacement value must be string, array or null")
 	default:
 		token := strings.TrimSpace(fmt.Sprintf("%v", raw))
@@ -1399,7 +1284,7 @@ func splitHeaderListValue(raw string) []string {
 	})
 }
 
-func copyHeaderInContext(context map[string]any, fromHeader, toHeader string, keepOrigin bool) error {
+func copyHeaderInContext(context map[string]interface{}, fromHeader, toHeader string, keepOrigin bool) error {
 	fromHeader = normalizeHeaderContextKey(fromHeader)
 	toHeader = normalizeHeaderContextKey(toHeader)
 	if fromHeader == "" || toHeader == "" {
@@ -1412,7 +1297,7 @@ func copyHeaderInContext(context map[string]any, fromHeader, toHeader string, ke
 	return setHeaderOverrideInContext(context, toHeader, value, keepOrigin)
 }
 
-func moveHeaderInContext(context map[string]any, fromHeader, toHeader string, keepOrigin bool) error {
+func moveHeaderInContext(context map[string]interface{}, fromHeader, toHeader string, keepOrigin bool) error {
 	fromHeader = normalizeHeaderContextKey(fromHeader)
 	toHeader = normalizeHeaderContextKey(toHeader)
 	if fromHeader == "" || toHeader == "" {
@@ -1427,7 +1312,7 @@ func moveHeaderInContext(context map[string]any, fromHeader, toHeader string, ke
 	return deleteHeaderOverrideInContext(context, fromHeader)
 }
 
-func deleteHeaderOverrideInContext(context map[string]any, headerName string) error {
+func deleteHeaderOverrideInContext(context map[string]interface{}, headerName string) error {
 	headerName = normalizeHeaderContextKey(headerName)
 	if headerName == "" {
 		return fmt.Errorf("header name is required")
@@ -1437,7 +1322,7 @@ func deleteHeaderOverrideInContext(context map[string]any, headerName string) er
 	return nil
 }
 
-func parseHeaderPassThroughNames(value any) ([]string, error) {
+func parseHeaderPassThroughNames(value interface{}) ([]string, error) {
 	normalizeNames := func(values []string) []string {
 		names := lo.FilterMap(values, func(item string, _ int) (string, bool) {
 			headerName := normalizeHeaderContextKey(item)
@@ -1458,7 +1343,7 @@ func parseHeaderPassThroughNames(value any) ([]string, error) {
 			return nil, fmt.Errorf("pass_headers value is required")
 		}
 		if strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{") {
-			var parsed any
+			var parsed interface{}
 			if err := common.UnmarshalJsonStr(trimmed, &parsed); err == nil {
 				return parseHeaderPassThroughNames(parsed)
 			}
@@ -1468,8 +1353,8 @@ func parseHeaderPassThroughNames(value any) ([]string, error) {
 			return nil, fmt.Errorf("pass_headers value is invalid")
 		}
 		return names, nil
-	case []any:
-		names := lo.FilterMap(raw, func(item any, _ int) (string, bool) {
+	case []interface{}:
+		names := lo.FilterMap(raw, func(item interface{}, _ int) (string, bool) {
 			headerName := normalizeHeaderContextKey(fmt.Sprintf("%v", item))
 			if headerName == "" {
 				return "", false
@@ -1494,7 +1379,7 @@ func parseHeaderPassThroughNames(value any) ([]string, error) {
 			return nil, fmt.Errorf("pass_headers value is invalid")
 		}
 		return names, nil
-	case map[string]any:
+	case map[string]interface{}:
 		candidates := make([]string, 0, 8)
 		if headersRaw, ok := raw["headers"]; ok {
 			names, err := parseHeaderPassThroughNames(headersRaw)
@@ -1535,8 +1420,8 @@ func parseSyncTarget(spec string) (syncTarget, error) {
 		return syncTarget{}, fmt.Errorf("sync_fields target is required")
 	}
 
-	before, after, ok := strings.Cut(raw, ":")
-	if !ok {
+	idx := strings.Index(raw, ":")
+	if idx < 0 {
 		// Backward compatibility: treat bare value as JSON path.
 		return syncTarget{
 			kind: "json",
@@ -1544,8 +1429,8 @@ func parseSyncTarget(spec string) (syncTarget, error) {
 		}, nil
 	}
 
-	kind := strings.ToLower(strings.TrimSpace(before))
-	key := strings.TrimSpace(after)
+	kind := strings.ToLower(strings.TrimSpace(raw[:idx]))
+	key := strings.TrimSpace(raw[idx+1:])
 	if key == "" {
 		return syncTarget{}, fmt.Errorf("sync_fields target key is required: %s", raw)
 	}
@@ -1566,20 +1451,17 @@ func parseSyncTarget(spec string) (syncTarget, error) {
 	}
 }
 
-func readSyncTargetValue(doc *ojson.Doc, context map[string]any, target syncTarget) (any, bool, error) {
+func readSyncTargetValue(data []byte, context map[string]interface{}, target syncTarget) (interface{}, bool, error) {
 	switch target.kind {
 	case "json":
-		path := processNegativeIndex(doc, target.key)
-		value := doc.Get(path)
-		if !value.Exists() || value.Type == ojson.Null {
+		path := processNegativeIndex(data, target.key)
+		value := gjson.GetBytes(data, path)
+		if !value.Exists() || value.Type == gjson.Null {
 			return nil, false, nil
 		}
-		if value.Type == ojson.String && strings.TrimSpace(value.String()) == "" {
+		if value.Type == gjson.String && strings.TrimSpace(value.String()) == "" {
 			return nil, false, nil
 		}
-		// A header target keeps the value in the context map, so it must not
-		// point into the request body.
-		value.Raw, value.Str = strings.Clone(value.Raw), strings.Clone(value.Str)
 		return value.Value(), true, nil
 	case "header":
 		value, ok := getHeaderValueFromContext(context, target.key)
@@ -1592,62 +1474,69 @@ func readSyncTargetValue(doc *ojson.Doc, context map[string]any, target syncTarg
 	}
 }
 
-func writeSyncTargetValue(doc *ojson.Doc, context map[string]any, target syncTarget, value any) error {
+func writeSyncTargetValue(data []byte, context map[string]interface{}, target syncTarget, value interface{}) ([]byte, error) {
 	switch target.kind {
 	case "json":
-		path := processNegativeIndex(doc, target.key)
-		return doc.Set(path, value)
+		path := processNegativeIndex(data, target.key)
+		nextJSON, err := sjson.SetBytes(data, path, value)
+		if err != nil {
+			return nil, err
+		}
+		return nextJSON, nil
 	case "header":
-		return setHeaderOverrideInContext(context, target.key, value, false)
+		if err := setHeaderOverrideInContext(context, target.key, value, false); err != nil {
+			return nil, err
+		}
+		return data, nil
 	default:
-		return fmt.Errorf("unsupported sync_fields target kind: %s", target.kind)
+		return nil, fmt.Errorf("unsupported sync_fields target kind: %s", target.kind)
 	}
 }
 
-func syncFieldsBetweenTargets(doc *ojson.Doc, context map[string]any, fromSpec string, toSpec string) error {
+func syncFieldsBetweenTargets(data []byte, context map[string]interface{}, fromSpec string, toSpec string) ([]byte, error) {
 	fromTarget, err := parseSyncTarget(fromSpec)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	toTarget, err := parseSyncTarget(toSpec)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	fromValue, fromExists, err := readSyncTargetValue(doc, context, fromTarget)
+	fromValue, fromExists, err := readSyncTargetValue(data, context, fromTarget)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	toValue, toExists, err := readSyncTargetValue(doc, context, toTarget)
+	toValue, toExists, err := readSyncTargetValue(data, context, toTarget)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// If one side exists and the other side is missing, sync the missing side.
 	if fromExists && !toExists {
-		return writeSyncTargetValue(doc, context, toTarget, fromValue)
+		return writeSyncTargetValue(data, context, toTarget, fromValue)
 	}
 	if toExists && !fromExists {
-		return writeSyncTargetValue(doc, context, fromTarget, toValue)
+		return writeSyncTargetValue(data, context, fromTarget, toValue)
 	}
-	return nil
+	return data, nil
 }
 
-func ensureMapKeyInContext(context map[string]any, key string) map[string]any {
+func ensureMapKeyInContext(context map[string]interface{}, key string) map[string]interface{} {
 	if context == nil {
-		return map[string]any{}
+		return map[string]interface{}{}
 	}
 	if existing, ok := context[key]; ok {
-		if mapVal, ok := existing.(map[string]any); ok {
+		if mapVal, ok := existing.(map[string]interface{}); ok {
 			return mapVal
 		}
 	}
-	result := make(map[string]any)
+	result := make(map[string]interface{})
 	context[key] = result
 	return result
 }
 
-func getHeaderValueFromContext(context map[string]any, headerName string) (string, bool) {
+func getHeaderValueFromContext(context map[string]interface{}, headerName string) (string, bool) {
 	headerName = normalizeHeaderContextKey(headerName)
 	if headerName == "" {
 		return "", false
@@ -1670,9 +1559,9 @@ func normalizeHeaderContextKey(key string) string {
 	return strings.TrimSpace(strings.ToLower(key))
 }
 
-func buildRequestHeadersContext(headers map[string]string) map[string]any {
+func buildRequestHeadersContext(headers map[string]string) map[string]interface{} {
 	if len(headers) == 0 {
-		return map[string]any{}
+		return map[string]interface{}{}
 	}
 	entries := lo.Entries(headers)
 	normalizedEntries := lo.FilterMap(entries, func(item lo.Entry[string, string], _ int) (lo.Entry[string, string], bool) {
@@ -1683,12 +1572,12 @@ func buildRequestHeadersContext(headers map[string]string) map[string]any {
 		}
 		return lo.Entry[string, string]{Key: normalized, Value: value}, true
 	})
-	return lo.SliceToMap(normalizedEntries, func(item lo.Entry[string, string]) (string, any) {
+	return lo.SliceToMap(normalizedEntries, func(item lo.Entry[string, string]) (string, interface{}) {
 		return item.Key, item.Value
 	})
 }
 
-func syncRuntimeHeaderOverrideFromContext(info *RelayInfo, context map[string]any) {
+func syncRuntimeHeaderOverrideFromContext(info *RelayInfo, context map[string]interface{}) {
 	if info == nil || context == nil {
 		return
 	}
@@ -1696,7 +1585,7 @@ func syncRuntimeHeaderOverrideFromContext(info *RelayInfo, context map[string]an
 	if !exists {
 		return
 	}
-	rawMap, ok := raw.(map[string]any)
+	rawMap, ok := raw.(map[string]interface{})
 	if !ok {
 		return
 	}
@@ -1704,25 +1593,24 @@ func syncRuntimeHeaderOverrideFromContext(info *RelayInfo, context map[string]an
 	info.UseRuntimeHeadersOverride = true
 }
 
-// moveValue and copyValue write the source's raw bytes: a decoded value
-// would be re-encoded with sorted object keys.
-func moveValue(doc *ojson.Doc, fromPath, toPath string) error {
-	sourceValue := doc.Get(fromPath)
+func moveValue(data []byte, fromPath, toPath string) ([]byte, error) {
+	sourceValue := gjson.GetBytes(data, fromPath)
 	if !sourceValue.Exists() {
-		return fmt.Errorf("source path does not exist: %s", fromPath)
+		return data, fmt.Errorf("source path does not exist: %s", fromPath)
 	}
-	if err := doc.SetRaw(toPath, sourceValue.Raw); err != nil {
-		return err
+	result, err := sjson.SetBytes(data, toPath, sourceValue.Value())
+	if err != nil {
+		return nil, err
 	}
-	return doc.Delete(fromPath)
+	return sjson.DeleteBytes(result, fromPath)
 }
 
-func copyValue(doc *ojson.Doc, fromPath, toPath string) error {
-	sourceValue := doc.Get(fromPath)
+func copyValue(data []byte, fromPath, toPath string) ([]byte, error) {
+	sourceValue := gjson.GetBytes(data, fromPath)
 	if !sourceValue.Exists() {
-		return fmt.Errorf("source path does not exist: %s", fromPath)
+		return data, fmt.Errorf("source path does not exist: %s", fromPath)
 	}
-	return doc.SetRaw(toPath, sourceValue.Raw)
+	return sjson.SetBytes(data, toPath, sourceValue.Value())
 }
 
 func isPathBasedOperation(mode string) bool {
@@ -1734,16 +1622,16 @@ func isPathBasedOperation(mode string) bool {
 	}
 }
 
-func resolveOperationPaths(doc *ojson.Doc, path string) ([]string, error) {
+func resolveOperationPaths(data []byte, path string) ([]string, error) {
 	if !strings.Contains(path, "*") {
 		return []string{path}, nil
 	}
-	return expandWildcardPaths(doc, path)
+	return expandWildcardPaths(data, path)
 }
 
-func expandWildcardPaths(doc *ojson.Doc, path string) ([]string, error) {
-	var root any
-	if err := common.Unmarshal(doc.Bytes(), &root); err != nil {
+func expandWildcardPaths(data []byte, path string) ([]string, error) {
+	var root interface{}
+	if err := common.Unmarshal(data, &root); err != nil {
 		return nil, err
 	}
 
@@ -1752,7 +1640,7 @@ func expandWildcardPaths(doc *ojson.Doc, path string) ([]string, error) {
 	return lo.Uniq(paths), nil
 }
 
-func collectWildcardPaths(node any, segments []string, prefix []string) []string {
+func collectWildcardPaths(node interface{}, segments []string, prefix []string) []string {
 	if len(segments) == 0 {
 		return []string{strings.Join(prefix, ".")}
 	}
@@ -1765,13 +1653,13 @@ func collectWildcardPaths(node any, segments []string, prefix []string) []string
 
 	if segment == "*" {
 		switch typed := node.(type) {
-		case map[string]any:
+		case map[string]interface{}:
 			keys := lo.Keys(typed)
 			sort.Strings(keys)
 			return lo.FlatMap(keys, func(key string, _ int) []string {
 				return collectWildcardPaths(typed[key], segments[1:], append(prefix, key))
 			})
-		case []any:
+		case []interface{}:
 			return lo.FlatMap(lo.Range(len(typed)), func(index int, _ int) []string {
 				return collectWildcardPaths(typed[index], segments[1:], append(prefix, strconv.Itoa(index)))
 			})
@@ -1781,7 +1669,7 @@ func collectWildcardPaths(node any, segments []string, prefix []string) []string
 	}
 
 	switch typed := node.(type) {
-	case map[string]any:
+	case map[string]interface{}:
 		if isLast {
 			return []string{strings.Join(append(prefix, segment), ".")}
 		}
@@ -1790,7 +1678,7 @@ func collectWildcardPaths(node any, segments []string, prefix []string) []string
 			return nil
 		}
 		return collectWildcardPaths(next, segments[1:], append(prefix, segment))
-	case []any:
+	case []interface{}:
 		index, err := strconv.Atoi(segment)
 		if err != nil || index < 0 || index >= len(typed) {
 			return nil
@@ -1804,41 +1692,41 @@ func collectWildcardPaths(node any, segments []string, prefix []string) []string
 	}
 }
 
-func deleteValue(doc *ojson.Doc, path string) error {
+func deleteValue(data []byte, path string) ([]byte, error) {
 	if strings.TrimSpace(path) == "" {
-		return nil
+		return data, nil
 	}
-	return doc.Delete(path)
+	return sjson.DeleteBytes(data, path)
 }
 
-func modifyValue(doc *ojson.Doc, path string, value any, keepOrigin, isPrepend bool) error {
-	current := doc.Get(path)
+func modifyValue(data []byte, path string, value interface{}, keepOrigin, isPrepend bool) ([]byte, error) {
+	current := gjson.GetBytes(data, path)
 	switch {
 	case current.IsArray():
-		return modifyArray(doc, path, value, isPrepend)
-	case current.Type == ojson.String:
-		return modifyString(doc, path, value, isPrepend)
-	case current.Type == ojson.JSON:
-		return mergeObjects(doc, path, value, keepOrigin)
+		return modifyArray(data, path, value, isPrepend)
+	case current.Type == gjson.String:
+		return modifyString(data, path, value, isPrepend)
+	case current.Type == gjson.JSON:
+		return mergeObjects(data, path, value, keepOrigin)
 	}
-	return fmt.Errorf("operation not supported for type: %v", current.Type)
+	return data, fmt.Errorf("operation not supported for type: %v", current.Type)
 }
 
-func modifyArray(doc *ojson.Doc, path string, value any, isPrepend bool) error {
-	current := doc.Get(path)
-	var newArray []any
+func modifyArray(data []byte, path string, value interface{}, isPrepend bool) ([]byte, error) {
+	current := gjson.GetBytes(data, path)
+	var newArray []interface{}
 	// 添加新值
 	addValue := func() {
-		if arr, ok := value.([]any); ok {
+		if arr, ok := value.([]interface{}); ok {
 			newArray = append(newArray, arr...)
 		} else {
 			newArray = append(newArray, value)
 		}
 	}
-	// 添加原值（保留原始字节，对象键顺序不变）
+	// 添加原值
 	addOriginal := func() {
-		current.ForEach(func(_, val ojson.Result) bool {
-			newArray = append(newArray, common.RawMessage(val.Raw))
+		current.ForEach(func(_, val gjson.Result) bool {
+			newArray = append(newArray, val.Value())
 			return true
 		})
 	}
@@ -1849,11 +1737,11 @@ func modifyArray(doc *ojson.Doc, path string, value any, isPrepend bool) error {
 		addOriginal()
 		addValue()
 	}
-	return doc.Set(path, newArray)
+	return sjson.SetBytes(data, path, newArray)
 }
 
-func modifyString(doc *ojson.Doc, path string, value any, isPrepend bool) error {
-	current := doc.Get(path)
+func modifyString(data []byte, path string, value interface{}, isPrepend bool) ([]byte, error) {
+	current := gjson.GetBytes(data, path)
 	valueStr := fmt.Sprintf("%v", value)
 	var newStr string
 	if isPrepend {
@@ -1861,17 +1749,17 @@ func modifyString(doc *ojson.Doc, path string, value any, isPrepend bool) error 
 	} else {
 		newStr = current.String() + valueStr
 	}
-	return doc.Set(path, newStr)
+	return sjson.SetBytes(data, path, newStr)
 }
 
-func trimStringValue(doc *ojson.Doc, path string, value any, isPrefix bool) error {
-	current := doc.Get(path)
-	if current.Type != ojson.String {
-		return fmt.Errorf("operation not supported for type: %v", current.Type)
+func trimStringValue(data []byte, path string, value interface{}, isPrefix bool) ([]byte, error) {
+	current := gjson.GetBytes(data, path)
+	if current.Type != gjson.String {
+		return data, fmt.Errorf("operation not supported for type: %v", current.Type)
 	}
 
 	if value == nil {
-		return fmt.Errorf("trim value is required")
+		return data, fmt.Errorf("trim value is required")
 	}
 	valueStr := fmt.Sprintf("%v", value)
 
@@ -1881,69 +1769,69 @@ func trimStringValue(doc *ojson.Doc, path string, value any, isPrefix bool) erro
 	} else {
 		newStr = strings.TrimSuffix(current.String(), valueStr)
 	}
-	return doc.Set(path, newStr)
+	return sjson.SetBytes(data, path, newStr)
 }
 
-func ensureStringAffix(doc *ojson.Doc, path string, value any, isPrefix bool) error {
-	current := doc.Get(path)
-	if current.Type != ojson.String {
-		return fmt.Errorf("operation not supported for type: %v", current.Type)
+func ensureStringAffix(data []byte, path string, value interface{}, isPrefix bool) ([]byte, error) {
+	current := gjson.GetBytes(data, path)
+	if current.Type != gjson.String {
+		return data, fmt.Errorf("operation not supported for type: %v", current.Type)
 	}
 
 	if value == nil {
-		return fmt.Errorf("ensure value is required")
+		return data, fmt.Errorf("ensure value is required")
 	}
 	valueStr := fmt.Sprintf("%v", value)
 	if valueStr == "" {
-		return fmt.Errorf("ensure value is required")
+		return data, fmt.Errorf("ensure value is required")
 	}
 
 	currentStr := current.String()
 	if isPrefix {
 		if strings.HasPrefix(currentStr, valueStr) {
-			return nil
+			return data, nil
 		}
-		return doc.Set(path, valueStr+currentStr)
+		return sjson.SetBytes(data, path, valueStr+currentStr)
 	}
 
 	if strings.HasSuffix(currentStr, valueStr) {
-		return nil
+		return data, nil
 	}
-	return doc.Set(path, currentStr+valueStr)
+	return sjson.SetBytes(data, path, currentStr+valueStr)
 }
 
-func transformStringValue(doc *ojson.Doc, path string, transform func(string) string) error {
-	current := doc.Get(path)
-	if current.Type != ojson.String {
-		return fmt.Errorf("operation not supported for type: %v", current.Type)
+func transformStringValue(data []byte, path string, transform func(string) string) ([]byte, error) {
+	current := gjson.GetBytes(data, path)
+	if current.Type != gjson.String {
+		return data, fmt.Errorf("operation not supported for type: %v", current.Type)
 	}
-	return doc.Set(path, transform(current.String()))
+	return sjson.SetBytes(data, path, transform(current.String()))
 }
 
-func replaceStringValue(doc *ojson.Doc, path, from, to string) error {
-	current := doc.Get(path)
-	if current.Type != ojson.String {
-		return fmt.Errorf("operation not supported for type: %v", current.Type)
+func replaceStringValue(data []byte, path, from, to string) ([]byte, error) {
+	current := gjson.GetBytes(data, path)
+	if current.Type != gjson.String {
+		return data, fmt.Errorf("operation not supported for type: %v", current.Type)
 	}
 	if from == "" {
-		return fmt.Errorf("replace from is required")
+		return data, fmt.Errorf("replace from is required")
 	}
-	return doc.Set(path, strings.ReplaceAll(current.String(), from, to))
+	return sjson.SetBytes(data, path, strings.ReplaceAll(current.String(), from, to))
 }
 
-func regexReplaceStringValue(doc *ojson.Doc, path, pattern, replacement string) error {
-	current := doc.Get(path)
-	if current.Type != ojson.String {
-		return fmt.Errorf("operation not supported for type: %v", current.Type)
+func regexReplaceStringValue(data []byte, path, pattern, replacement string) ([]byte, error) {
+	current := gjson.GetBytes(data, path)
+	if current.Type != gjson.String {
+		return data, fmt.Errorf("operation not supported for type: %v", current.Type)
 	}
 	if pattern == "" {
-		return fmt.Errorf("regex pattern is required")
+		return data, fmt.Errorf("regex pattern is required")
 	}
-	re, err := getParamOverrideRegex(pattern)
+	re, err := regexp.Compile(pattern)
 	if err != nil {
-		return err
+		return data, err
 	}
-	return doc.Set(path, re.ReplaceAllString(current.String(), replacement))
+	return sjson.SetBytes(data, path, re.ReplaceAllString(current.String(), replacement))
 }
 
 type pruneObjectsOptions struct {
@@ -1952,41 +1840,50 @@ type pruneObjectsOptions struct {
 	recursive  bool
 }
 
-// pruneObjects 在原 Doc 上删除 path（为空时为整个请求体）下满足条件的对象，
-// 其余内容保持原样。
-func pruneObjects(doc *ojson.Doc, path, contextJSON string, value any) error {
+func pruneObjects(data []byte, path, contextJSON string, value interface{}) ([]byte, error) {
 	options, err := parsePruneObjectsOptions(value)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	target := doc.Get(path)
 	if path == "" {
-		target = doc.Get("@this")
-	}
-	if !target.Exists() {
-		return nil
+		var root interface{}
+		if err := common.Unmarshal(data, &root); err != nil {
+			return nil, err
+		}
+		cleaned, _, err := pruneObjectsNode(root, options, contextJSON, true)
+		if err != nil {
+			return nil, err
+		}
+		return common.Marshal(cleaned)
 	}
 
-	var pruned []prunedObject
-	if _, err := collectPrunedObjects(target, path, options, contextJSON, true, &pruned); err != nil {
-		return err
+	target := gjson.GetBytes(data, path)
+	if !target.Exists() {
+		return data, nil
 	}
-	// 从后往前删，前面数组元素的下标不受影响
-	for i := len(pruned) - 1; i >= 0; i-- {
-		if pruned[i].member {
-			err = DeleteJSONMember(doc, pruned[i].path)
-		} else {
-			err = doc.Delete(pruned[i].path)
+
+	var targetNode interface{}
+	if target.Type == gjson.JSON {
+		if err := common.UnmarshalJsonStr(target.Raw, &targetNode); err != nil {
+			return nil, err
 		}
-		if err != nil {
-			return err
-		}
+	} else {
+		targetNode = target.Value()
 	}
-	return nil
+
+	cleaned, _, err := pruneObjectsNode(targetNode, options, contextJSON, true)
+	if err != nil {
+		return nil, err
+	}
+	cleanedBytes, err := common.Marshal(cleaned)
+	if err != nil {
+		return nil, err
+	}
+	return sjson.SetRawBytes(data, path, cleanedBytes)
 }
 
-func parsePruneObjectsOptions(value any) (pruneObjectsOptions, error) {
+func parsePruneObjectsOptions(value interface{}) (pruneObjectsOptions, error) {
 	opts := pruneObjectsOptions{
 		logic:     "AND",
 		recursive: true,
@@ -2007,7 +1904,7 @@ func parsePruneObjectsOptions(value any) (pruneObjectsOptions, error) {
 				Value: v,
 			},
 		}
-	case map[string]any:
+	case map[string]interface{}:
 		if logic, ok := raw["logic"].(string); ok && strings.TrimSpace(logic) != "" {
 			opts.logic = logic
 		}
@@ -2024,7 +1921,7 @@ func parsePruneObjectsOptions(value any) (pruneObjectsOptions, error) {
 		}
 
 		if whereRaw, exists := raw["where"]; exists {
-			whereMap, ok := whereRaw.(map[string]any)
+			whereMap, ok := whereRaw.(map[string]interface{})
 			if !ok {
 				return opts, fmt.Errorf("prune_objects where must be object")
 			}
@@ -2058,11 +1955,11 @@ func parsePruneObjectsOptions(value any) (pruneObjectsOptions, error) {
 	return opts, nil
 }
 
-func parseConditionOperations(raw any) ([]ConditionOperation, error) {
+func parseConditionOperations(raw interface{}) ([]ConditionOperation, error) {
 	switch typed := raw.(type) {
-	case map[string]any:
+	case map[string]interface{}:
 		entries := lo.Entries(typed)
-		conditions := lo.FilterMap(entries, func(item lo.Entry[string, any], _ int) (ConditionOperation, bool) {
+		conditions := lo.FilterMap(entries, func(item lo.Entry[string, interface{}], _ int) (ConditionOperation, bool) {
 			path := strings.TrimSpace(item.Key)
 			if path == "" {
 				return ConditionOperation{}, false
@@ -2077,11 +1974,11 @@ func parseConditionOperations(raw any) ([]ConditionOperation, error) {
 			return nil, fmt.Errorf("conditions object must contain at least one key")
 		}
 		return conditions, nil
-	case []any:
+	case []interface{}:
 		items := typed
 		result := make([]ConditionOperation, 0, len(items))
 		for _, item := range items {
-			itemMap, ok := item.(map[string]any)
+			itemMap, ok := item.(map[string]interface{})
 			if !ok {
 				return nil, fmt.Errorf("condition must be object")
 			}
@@ -2111,87 +2008,86 @@ func parseConditionOperations(raw any) ([]ConditionOperation, error) {
 	}
 }
 
-// prunedObject 是 prune_objects 要删除的对象：对象成员按键删除所有副本，
-// 数组元素按下标删除。
-type prunedObject struct {
-	path   string
-	member bool
-}
-
-// collectPrunedObjects 遍历 node：数组逐个检查元素，对象满足条件时（根节点除外）
-// 整个删除，recursive 时继续检查对象的成员。要删除的路径按文档顺序追加到
-// pruned，返回值表示 node 本身是否要删除。
-func collectPrunedObjects(node ojson.Result, path string, options pruneObjectsOptions, contextJSON string, isRoot bool, pruned *[]prunedObject) (bool, error) {
-	prefix := ""
-	if path != "" {
-		prefix = path + "."
-	}
-	switch {
-	case node.IsArray():
-		for i, item := range node.Array() {
-			itemPath := prefix + strconv.Itoa(i)
-			drop, err := collectPrunedObjects(item, itemPath, options, contextJSON, false, pruned)
+func pruneObjectsNode(node interface{}, options pruneObjectsOptions, contextJSON string, isRoot bool) (interface{}, bool, error) {
+	switch value := node.(type) {
+	case []interface{}:
+		result := make([]interface{}, 0, len(value))
+		for _, item := range value {
+			next, drop, err := pruneObjectsNode(item, options, contextJSON, false)
 			if err != nil {
-				return false, err
+				return nil, false, err
 			}
 			if drop {
-				*pruned = append(*pruned, prunedObject{path: itemPath})
+				continue
 			}
+			result = append(result, next)
 		}
-		return false, nil
-	case node.IsObject():
-		shouldDrop, err := checkConditions(ojson.NewDocString(node.Raw), contextJSON, options.conditions, options.logic)
+		return result, false, nil
+	case map[string]interface{}:
+		shouldDrop, err := shouldPruneObject(value, options, contextJSON)
 		if err != nil {
-			return false, err
+			return nil, false, err
 		}
 		if shouldDrop && !isRoot {
-			return true, nil
+			return nil, true, nil
 		}
 		if !options.recursive {
-			return false, nil
+			return value, false, nil
 		}
-		node.ForEach(func(key, child ojson.Result) bool {
-			childPath := prefix + ojson.Escape(key.Str)
-			var drop bool
-			drop, err = collectPrunedObjects(child, childPath, options, contextJSON, false, pruned)
+		for key, child := range value {
+			next, drop, err := pruneObjectsNode(child, options, contextJSON, false)
 			if err != nil {
-				return false
+				return nil, false, err
 			}
 			if drop {
-				*pruned = append(*pruned, prunedObject{path: childPath, member: true})
+				delete(value, key)
+				continue
 			}
-			return true
-		})
-		return false, err
+			value[key] = next
+		}
+		return value, false, nil
 	default:
-		return false, nil
+		return node, false, nil
 	}
 }
 
-// mergeObjects 把 value 的成员写入 path 处的对象：已有成员原地替换，新成员按
-// 键名顺序追加到末尾，其余成员保持原样。
-func mergeObjects(doc *ojson.Doc, path string, value any, keepOrigin bool) error {
-	var newMap map[string]any
+func shouldPruneObject(node map[string]interface{}, options pruneObjectsOptions, contextJSON string) (bool, error) {
+	nodeBytes, err := common.Marshal(node)
+	if err != nil {
+		return false, err
+	}
+	return checkConditions(nodeBytes, contextJSON, options.conditions, options.logic)
+}
+
+func mergeObjects(data []byte, path string, value interface{}, keepOrigin bool) ([]byte, error) {
+	current := gjson.GetBytes(data, path)
+	var currentMap, newMap map[string]interface{}
+
+	// 解析当前值（current.Raw 是 data 的子串，避免再分配一份）
+	if err := common.UnmarshalJsonStr(current.Raw, &currentMap); err != nil {
+		return nil, err
+	}
+	// 解析新值
 	switch v := value.(type) {
-	case map[string]any:
+	case map[string]interface{}:
 		newMap = v
 	default:
 		jsonBytes, _ := common.Marshal(v)
 		if err := common.Unmarshal(jsonBytes, &newMap); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	for _, key := range slices.Sorted(maps.Keys(newMap)) {
-		if keepOrigin {
-			if current := doc.Get(path + "." + ojson.Escape(key)); current.Exists() && current.Type != ojson.Null {
-				continue
-			}
-		}
-		if err := SetJSONMember(doc, path, key, newMap[key]); err != nil {
-			return err
+	// 合并
+	result := make(map[string]interface{})
+	for k, v := range currentMap {
+		result[k] = v
+	}
+	for k, v := range newMap {
+		if !keepOrigin || result[k] == nil {
+			result[k] = v
 		}
 	}
-	return nil
+	return sjson.SetBytes(data, path, result)
 }
 
 // BuildParamOverrideContext 提供 ApplyParamOverride 可用的上下文信息。
@@ -2204,12 +2100,12 @@ func mergeObjects(doc *ojson.Doc, path string, value any, keepOrigin bool) error
 //   - using_group：当前实际使用的分组，自动跨分组重试时可能变化。
 //   - request_path：请求路径
 //   - is_channel_test：是否为渠道测试请求（同 is_test）。
-func BuildParamOverrideContext(info *RelayInfo) map[string]any {
+func BuildParamOverrideContext(info *RelayInfo) map[string]interface{} {
 	if info == nil {
 		return nil
 	}
 
-	ctx := make(map[string]any)
+	ctx := make(map[string]interface{})
 	ctx["user_id"] = info.UserId
 	ctx["user_group"] = info.UserGroup
 	ctx["token_group"] = info.TokenGroup
@@ -2239,7 +2135,7 @@ func BuildParamOverrideContext(info *RelayInfo) map[string]any {
 
 	ctx["retry_index"] = info.RetryIndex
 	ctx["is_retry"] = info.RetryIndex > 0
-	ctx["retry"] = map[string]any{
+	ctx["retry"] = map[string]interface{}{
 		"index":    info.RetryIndex,
 		"is_retry": info.RetryIndex > 0,
 	}
@@ -2247,7 +2143,7 @@ func BuildParamOverrideContext(info *RelayInfo) map[string]any {
 	if info.LastError != nil {
 		code := string(info.LastError.GetErrorCode())
 		errorType := string(info.LastError.GetErrorType())
-		lastError := map[string]any{
+		lastError := map[string]interface{}{
 			"status_code": info.LastError.StatusCode,
 			"message":     info.LastError.Error(),
 			"code":        code,

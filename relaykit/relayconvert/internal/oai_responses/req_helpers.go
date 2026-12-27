@@ -1,13 +1,10 @@
 package oairesponses
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
-	"github.com/QuantumNous/new-api/relaykit/relayconvert/internal/convdiag"
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/QuantumNous/new-api/relaykit/types"
 )
@@ -61,29 +58,6 @@ func InputItems(raw []byte) ([]map[string]any, error) {
 	return responsesInputItems(raw)
 }
 
-// omitTrailingAssistantText drops the assistant turns without tool calls that
-// end the converted conversation after a user turn or tool result. In
-// Responses they are history and the model answers with a new item; Claude and
-// Gemini would continue them as a prefill, which newer models reject with a
-// 400. Codex leaves them at the end of input when it retries a stream that
-// failed after an assistant message completed.
-func omitTrailingAssistantText[T any](c context.Context, turns []T, isUser, isAssistantText func(T) bool) []T {
-	end := len(turns)
-	for end > 0 && isAssistantText(turns[end-1]) {
-		end--
-	}
-	if end == len(turns) || end == 0 || !isUser(turns[end-1]) {
-		return turns
-	}
-	convdiag.Add(c, types.ConversionDiagnostic{
-		Code:     "trailing_assistant_omitted",
-		Path:     "input",
-		Message:  "assistant output after the last user message or tool result was omitted; the target protocol would continue it as a prefill",
-		Severity: types.ConversionDiagnosticWarning,
-	})
-	return turns[:end]
-}
-
 func responsesContentParts(content any) ([]map[string]any, error) {
 	switch typed := content.(type) {
 	case nil:
@@ -127,17 +101,13 @@ func responsesRequestFunctionDeclarations(raw []byte) ([]dto.FunctionRequest, er
 		return nil, nil
 	}
 
-	var tools []json.RawMessage
+	var tools []map[string]any
 	if err := kitutil.Unmarshal(raw, &tools); err != nil {
 		return nil, fmt.Errorf("invalid tools: %w", err)
 	}
 
 	functions := make([]dto.FunctionRequest, 0, len(tools))
-	for _, rawTool := range tools {
-		var tool map[string]any
-		if err := kitutil.Unmarshal(rawTool, &tool); err != nil {
-			return nil, fmt.Errorf("invalid tools: %w", err)
-		}
+	for _, tool := range tools {
 		if strings.TrimSpace(kitutil.Interface2String(tool["type"])) != "function" {
 			continue
 		}
@@ -148,7 +118,7 @@ func responsesRequestFunctionDeclarations(raw []byte) ([]dto.FunctionRequest, er
 		functions = append(functions, dto.FunctionRequest{
 			Name:        name,
 			Description: kitutil.Interface2String(tool["description"]),
-			Parameters:  kitutil.ObjectMember(rawTool, "parameters"),
+			Parameters:  tool["parameters"],
 		})
 	}
 	return functions, nil
@@ -196,30 +166,30 @@ func ObjectValue(value any, fallbackKey string) map[string]any {
 	return responsesObjectValue(value, fallbackKey)
 }
 
-func responsesGeminiResponseMap(value any) map[string]any {
+func responsesGeminiResponseMap(value any) map[string]interface{} {
 	switch typed := value.(type) {
 	case nil:
-		return map[string]any{}
+		return map[string]interface{}{}
 	case map[string]any:
 		return typed
 	case string:
-		var object map[string]any
+		var object map[string]interface{}
 		if err := kitutil.Unmarshal([]byte(typed), &object); err == nil {
 			return object
 		}
-		var array []any
+		var array []interface{}
 		if err := kitutil.Unmarshal([]byte(typed), &array); err == nil {
-			return map[string]any{"result": array}
+			return map[string]interface{}{"result": array}
 		}
-		return map[string]any{"content": typed}
+		return map[string]interface{}{"content": typed}
 	case []any:
-		return map[string]any{"result": typed}
+		return map[string]interface{}{"result": typed}
 	default:
-		return map[string]any{"content": typed}
+		return map[string]interface{}{"content": typed}
 	}
 }
 
-func GeminiResponseMap(value any) map[string]any {
+func GeminiResponseMap(value any) map[string]interface{} {
 	return responsesGeminiResponseMap(value)
 }
 
